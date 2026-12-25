@@ -10,11 +10,22 @@ function makeButton (text, action) {
   return element
 }
 
-const exporter = ({ id, label }) => makeButton(`Export as ${label}…`, () => attempt(async () => {
-  saved.textContent = ''
-  const file = await unwrap(window.extensions.exportItems(id))
-  if (file) saved.textContent = `Saved ${file}`
-}))
+function exporter ({ id, label }) {
+  const start = makeButton(`Export as ${label}…`, () => attempt(async () => {
+    saved.textContent = ''
+    const stop = makeButton('Stop', () => window.extensions.stop(id))
+    start.disabled = true
+    start.after(' ', stop)
+    try {
+      const file = await unwrap(window.extensions.exportItems(id))
+      if (file) saved.textContent = `Saved ${file}`
+    } finally {
+      start.disabled = false
+      stop.remove()
+    }
+  }))
+  return start
+}
 
 function installedItem ({ id, label, version, repo }) {
   const li = document.createElement('li')

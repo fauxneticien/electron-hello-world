@@ -8,7 +8,8 @@ const net = require('node:net')
 const os = require('node:os')
 const path = require('node:path')
 const { findExtensions } = require('../../extensions')
-const { closeSandboxes, runExport } = require('../../sandbox')
+const { openLocal } = require('../../media')
+const { closeSandboxes, runExport, stop } = require('../../sandbox')
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-'))
 const ITEM = { id: 'a', name: 'ŋá', created: '2026-12-24T00:00:00.000Z', files: ['ŋá.wav'] }
@@ -24,6 +25,33 @@ const make = (body, code = `export async function exportItems (items) { ${body} 
 }
 const run = (body, options) => runExport(make(body), [ITEM], { timeLimit: 5000, ...options })
 const refused = (body) => run(`try { return 'GOT ' + (await (${body})) } catch (err) { return 'refused' }`)
+
+// A stereo WAV file at 8000 samples a second.
+const wav = (seconds, samples) => {
+  const length = seconds * 8000
+  const data = Buffer.alloc(44 + length * 4)
+  data.write('RIFF', 0)
+  data.writeUInt32LE(36 + length * 4, 4)
+  data.write('WAVEfmt ', 8)
+  data.writeUInt32LE(16, 16)
+  data.writeUInt16LE(1, 20) // PCM
+  data.writeUInt16LE(2, 22)
+  data.writeUInt32LE(8000, 24)
+  data.writeUInt32LE(32000, 28)
+  data.writeUInt16LE(4, 32)
+  data.writeUInt16LE(16, 34)
+  data.write('data', 36)
+  data.writeUInt32LE(length * 4, 40)
+  for (let i = 0; i < length; i++) samples(i).forEach((sample, channel) => data.writeInt16LE(sample, 44 + i * 4 + channel * 2))
+  const file = path.join(dir, `${++count}.wav`)
+  fs.writeFileSync(file, data)
+  return file
+}
+
+// Runs this as an extension that may read media. The only item is the file's ID.
+const withMedia = (body, file, { id = 'file', ...changes } = {}, options) => runExport(
+  { ...make('', `export async function exportItems (items, app) { ${body} }`), permissions: ['media'], ...changes },
+  [id], { openMedia: async (asked) => asked === 'file' ? openLocal(file) : undefined, ...options })
 
 module.exports = {
   async 'CSV: quoting, line breaks, IPA' () {
@@ -49,11 +77,11 @@ module.exports = {
       fails(make('', 'export const = 1'), ''),
       fails(make('', 'export default 1'), 'no exportItems'),
       fails({ ...make(''), main: 'nope.js' }, ''),
-      fails(make('for (;;) {}'), "didn't finish within 1 seconds", 1000),
-      fails(make('await new Promise(() => {})'), "didn't finish within 1 seconds", 1000),
-      fails(make('close(); await new Promise(() => {})'), "didn't finish", 1000),
+      fails(make('for (;;) {}'), "did nothing for 1 seconds", 1000),
+      fails(make('await new Promise(() => {})'), "did nothing for 1 seconds", 1000),
+      fails(make('close(); await new Promise(() => {})'), 'did nothing', 1000),
       // Used to show an alert from the main process.
-      fails(make("setTimeout(() => { throw new Error('later') }); await new Promise(() => {})"), "didn't finish", 1000),
+      fails(make("setTimeout(() => { throw new Error('later') }); await new Promise(() => {})"), 'did nothing', 1000),
     ])
     assert.equal(BrowserWindow.getAllWindows().length, 0)
   },
@@ -61,7 +89,7 @@ module.exports = {
   async 'the app keeps working, and can close them' () {
     const started = Date.now()
     const looping = run('for (;;) {}', { timeLimit: 20_000 })
-    const result = assert.rejects(looping, /It was closed/)
+    const result = assert.rejects(looping, /It was stopped/)
     await new Promise((resolve) => setTimeout(resolve, 800))
     assert.equal(await run("return 'fine'"), 'fine')
     closeSandboxes()
@@ -146,6 +174,85 @@ module.exports = {
       await new Promise((resolve) => { worker.onmessage = resolve })
       const adapter = await navigator.gpu.requestAdapter()
       return [memory.buffer instanceof SharedArrayBuffer, !!adapter, typeof AudioDecoder].join()`), 'true,true,function')
+  },
+
+  async 'reads audio: the right samples, from any point' () {
+    const code = `
+      const id = items[0]
+      const all = await app.readAudio(id)
+      const part = await app.readAudio(id, { start: 1.25, end: 1.5 })
+      const past = await app.readAudio(id, { start: 2.9, end: 99 })
+      const none = await app.readAudio(id, { start: 50 })
+      const at = 1.25 * 8000
+      return JSON.stringify({
+        rate: all.sampleRate, duration: all.duration, channels: all.channels.length, length: all.channels[0].length,
+        left: [...part.channels[0].subarray(0, 3)].map((x) => Math.round(x * 32768)),
+        right: [...part.channels[1].subarray(0, 3)].map((x) => Math.round(x * 32768)),
+        same: part.channels[0].every((x, i) => x === all.channels[0][at + i]),
+        lengths: [part, past, none].map((x) => x.channels[0]?.length ?? 0),
+      })`
+    // Every sample is its own number, on the right negative.
+    assert.deepEqual(JSON.parse(await withMedia(code, wav(3, (i) => [i, -i]))), {
+      rate: 8000, duration: 3, channels: 2, length: 24000,
+      left: [10000, 10001, 10002], right: [-10000, -10001, -10002], same: true, lengths: [2000, 800, 0],
+    })
+  },
+
+  async 'reads compressed audio at the right time' () {
+    const level = await withMedia(`
+      const loud = []
+      for (let start = 0; start < 6; start += 0.5) {
+        const { channels: [samples] } = await app.readAudio(items[0], { start: start + 0.05, end: start + 0.45 })
+        loud.push(samples.some((x) => Math.abs(x) > 0.2) ? 1 : 0)
+      }
+      return loud.join('')`, path.join(__dirname, 'loud-from-2-to-3.mp3'))
+    assert.equal(level, '000011000000')
+  },
+
+  async 'audio needs permission, and only gives linked files' () {
+    const file = wav(1, () => [0, 0])
+    const attempt = "return app.readAudio(items[0]).then(() => 'GOT IT', (err) => err.message)"
+    assert.match(await withMedia(attempt, file, { permissions: [] }), /needs "permissions"|package.json needs/)
+    assert.match(await withMedia(attempt, file, { permissions: undefined }), /package.json needs/)
+    assert.match(await withMedia(attempt, file, { id: 'other' }), /can't be found/)
+    assert.match(await withMedia(attempt, path.join(dir, 'gone.wav')), /can't be found/)
+    const statuses = `const all = ['media/../../x', 'media/..%2fx', 'media/', 'x', 'media/a/b', '__proto__'].map((name) =>
+      fetch(new URL('/.app/' + name, import.meta.url)).then((r) => r.status)); return (await Promise.all(all)).join()`
+    assert.equal(await withMedia(statuses, file), '404,404,404,404,404,404')
+    fs.writeFileSync(path.join(dir, 'fake.wav'), 'not audio')
+    assert.notEqual(await withMedia(attempt, path.join(dir, 'fake.wav')), 'GOT IT')
+  },
+
+  async 'asking the app for something extends the time limit, and it can be stopped' () {
+    const file = wav(1, () => [0, 0])
+    const busy = `for (let i = 0; i < 8; i++) {
+      await app.readAudio(items[0]); await fetch(new URL('/.app/media/file', import.meta.url))
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    } return 'done'`
+    assert.equal(await withMedia(busy, file, {}, { timeLimit: 1500 }), 'done')
+
+    const extension = make('await new Promise(() => {})')
+    const running = assert.rejects(runExport(extension, []), /It was stopped/)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    stop('something-else')
+    assert.equal(BrowserWindow.getAllWindows().length, 1)
+    stop(extension.id)
+    await running
+  },
+
+  async 'Loudness: length and level, and problems' () {
+    const { extensions } = await findExtensions([path.join(__dirname, '..', '..', 'extensions')])
+    const files = {
+      half: wav(61, (i) => [i % 2 ? 16384 : -16384, i % 2 ? 16384 : -16384]), // half of full scale: -6.0
+      silence: wav(1, () => [0, 0]),
+      gone: path.join(dir, 'gone.wav'),
+    }
+    const media = Object.keys(files).map((id) => ({ id, name: `${id}.wav`, kind: 'audio' }))
+    const text = await runExport(extensions.get('loudness'), [{ ...ITEM, media }], { openMedia: (id) => openLocal(files[id]) })
+    assert.equal(text, '\ufeffname,file,seconds,level (dBFS),problem\r\n' +
+      'ŋá,half.wav,61.00,-6.0,\r\n' +
+      'ŋá,silence.wav,1.00,silent,\r\n' +
+      "ŋá,gone.wav,,,The file can't be found.\r\n")
   },
 
   after () {

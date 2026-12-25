@@ -12,8 +12,11 @@ const TEXT = /^[^\p{C}]{1,40}$/u // shown to the user: one short line
 // A missing value would otherwise be tested as the word "undefined", and pass.
 const matches = (pattern, value) => typeof value === 'string' && pattern.test(value)
 
+// What an extension can ask for, beyond the list of items.
+const PERMISSIONS = ['media']
+
 // Takes the contents of a package.json and returns what the app needs from it.
-exports.checkManifest = ({ name, version, label = name, api, main, hooks = {} }) => {
+exports.checkManifest = ({ name, version, label = name, api, main, permissions = [], hooks = {} }) => {
   if (!matches(ID, name)) throw new Error('package.json needs a "name" of small letters, digits and hyphens.')
   if (!main || typeof main !== 'string') throw new Error('package.json needs a "main".')
   if (!Number.isInteger(api)) throw new Error(`package.json needs "api": ${API}.`)
@@ -22,10 +25,12 @@ exports.checkManifest = ({ name, version, label = name, api, main, hooks = {} })
   for (const text of [label, version ?? '0']) {
     if (!matches(TEXT, text)) throw new Error('"label" and "version" must be short texts.')
   }
+  if (!Array.isArray(permissions)) throw new Error('"permissions" must be a list.')
+  if (!permissions.every((one) => PERMISSIONS.includes(one))) throw new Error('It needs a newer version of this app.')
   if (hooks.export && !matches(/^[a-z0-9]{1,10}$/i, hooks.export.fileExtension)) {
     throw new Error('hooks.export needs a "fileExtension", such as "csv".')
   }
-  return { id: name, version, label, main, hooks }
+  return { id: name, version, label, main, permissions, hooks }
 }
 
 const readManifest = async (dir) => ({

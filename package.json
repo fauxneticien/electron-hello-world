@@ -8,7 +8,8 @@
     "test": "ELECTRON_RUN_AS_NODE=1 electron --test test/*.test.js && electron test/electron"
   },
   "dependencies": {
-    "electron-updater": "6.8.11"
+    "electron-updater": "6.8.11",
+    "mediabunny": "1.66.8"
   },
   "devDependencies": {
     "electron": "45.4.1",
@@ -19,7 +20,10 @@
     "productName": "Hello",
     "files": [
       "!tmp{,/**/*}",
-      "!test{,/**/*}"
+      "!test{,/**/*}",
+      "!node_modules/@types",
+      "!node_modules/mediabunny/{src,dist/modules,dist/*.d.ts}",
+      "!node_modules/mediabunny/dist/bundles/!(mediabunny.min.mjs)"
     ],
     "mac": {
       "target": [

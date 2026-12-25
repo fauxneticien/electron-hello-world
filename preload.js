@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('extensions', {
   list: () => ipcRenderer.invoke('extensions:list'),
   install: (url) => ipcRenderer.invoke('extensions:install', url),
   remove: (id) => ipcRenderer.invoke('extensions:remove', id),
+  stop: (id) => ipcRenderer.invoke('extensions:stop', id),
   exportItems: (id) => ipcRenderer.invoke('extensions:export', id),
 })
 

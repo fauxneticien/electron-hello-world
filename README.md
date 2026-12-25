@@ -7,13 +7,14 @@ The smallest Electron app that can update itself from GitHub Releases (macOS, Ap
 | File | What it does |
 |---|---|
 | `main.js` | Main process. Opens the window and asks `electron-updater` to check GitHub. When an update has downloaded, it tells the page. |
-| `preload.js` | The bridge. The page can't use Node or Electron APIs, so this exposes only what the page needs: `updater.onDownloaded()` and `updater.install()`, `items.list()` and `items.add()`, `media.choose()` and `media.drop()`, `extensions.list()`, `install()`, `remove()` and `exportItems()`, and the Electron and Chromium `versions`. |
+| `preload.js` | The bridge. The page can't use Node or Electron APIs, so this exposes only what the page needs: `updater.onDownloaded()` and `updater.install()`, `items.list()` and `items.add()`, `media.choose()` and `media.drop()`, `extensions.list()`, `install()`, `remove()`, `exportItems()` and `stop()`, and the Electron and Chromium `versions`. |
 | `app-protocol.js` | Serves the files in `page/` as `app://hello/…`, so the page can't read other files on the computer the way a `file://` page can. |
 | `database.js` | The SQLite database, using the `node:sqlite` module built into Electron. Saved as `hello.db` in the app's data folder (`~/Library/Application Support/electron-hello-world`). |
 | `media.js`, `range.js` | Linked audio and video. The page asks for `/media/<id>`, and `app-protocol.js` finds the file and sends the part the player wants, which is what makes seeking work. Files are linked where they are, never copied or changed. |
 | `extensions.js`, `extensions/`, `page/extensions.js` | Finds extensions, checks their `package.json`, and shows a button for each. See [Writing an extension](#writing-an-extension). |
 | `install.js` | Installs an extension from a GitHub release, and removes it. |
 | `sandbox.js` | Runs an extension in a hidden window of its own, without access to Node, files or the network. |
+| `extension-api.mjs` | What extensions can ask the app for: `app.readAudio()`. Uses [Mediabunny](https://mediabunny.dev) to decode audio, inside the sandbox. |
 | `schemes.js` | Registers the app's own kinds of address, `app://` and `extension://`. |
 | `ipc.js`, `page/unwrap.js` | The two ends of a call from the page: replies travel as `{ value }` or `{ error }`, so errors keep their message and code. |
 | `page/items.js` | Lists the items in the database, with a player for each linked file, and adds new ones. |
@@ -24,7 +25,7 @@ The smallest Electron app that can update itself from GitHub Releases (macOS, Ap
 
 ## Writing an extension
 
-An extension is a folder with a `package.json` and some JavaScript. So far it can do one thing: export the list of items as a text file. [`extensions/csv-export`](extensions/csv-export) is an example.
+An extension is a folder with a `package.json` and some JavaScript. So far it can do one thing: turn the list of items, and their audio, into a text file. [`extensions/csv-export`](extensions/csv-export) is an example.
 
 ```json
 {
@@ -52,11 +53,27 @@ export async function exportItems (items) {
 
 **To share it,** put it in a public GitHub repo, create a release, and attach `package.json` and `index.js` to it as separate files. If there are more, list them in `package.json` as `"files": ["words.js"]` and attach those too. Folders aren't supported, and the total can be up to 50 MB. Others paste the repo's link under "Extensions" in the app. Pasting it again installs the latest release.
 
+### Reading audio
+
+Add `"permissions": ["media"]` to `package.json`. The app tells people about it before they install. Then use the second thing `exportItems` receives:
+
+```js
+export async function exportItems (items, app) {
+  // each item also has: media: [{ id, name, kind: 'audio' or 'video' }]
+  const { sampleRate, duration, channels } = await app.readAudio(items[0].media[0].id, { start: 10, end: 40 })
+  // channels[0] is a Float32Array of samples from -1 to 1
+}
+```
+
+Times are in seconds. It works for every format the app can play, reads only the part you ask for, and gives at most 10 minutes at a time. It fails if the file is missing or has no sound, so catch errors for each file. [`extensions/loudness`](extensions/loudness) is an example.
+
+### What extensions can't do
+
 Extensions are isolated. The code runs in a [web worker](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API), so it can use JavaScript, WebAssembly and WebGPU, but:
 
-- **no Node, files or network.** It gets the items and returns text.
+- **no Node, files or network.** It gets the items, and audio if it has permission, and returns text.
 - **no npm packages by name.** It can only import its own files, so bundle anything else into them.
-- **30 seconds** to finish, then it's stopped.
+- **30 seconds without asking the app for anything,** and it's stopped. People can also press Stop.
 
 What it writes with `console.log` appears in the terminal the app was started from. After changing `package.json`, restart the app. Changes to the code are picked up on the next export.
 

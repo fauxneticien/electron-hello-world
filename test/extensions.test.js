@@ -36,7 +36,7 @@ test('finds extensions in both folders and skips broken ones', async (t) => {
   fs.writeFileSync(path.join(user, '.DS_Store'), '')
 
   const { extensions, problems } = await findExtensions([BUILT_IN, user, path.join(user, 'nope')])
-  assert.deepEqual([...extensions.keys()], ['csv-export', 'good', 'linked'])
+  assert.deepEqual([...extensions.keys()], ['csv-export', 'loudness', 'good', 'linked'])
   assert.equal(extensions.get('csv-export').dir, path.join(BUILT_IN, 'csv-export'))
   assert.deepEqual(problems.map((p) => p.folder), ['bad-type', 'broken-json', 'copy', 'empty', 'no-main'])
 })
@@ -49,6 +49,7 @@ test('a manifest has to be safe to use and to show', () => {
     [{ name: '../x' }, /small letters/], [{ name: 'A' }, /small letters/], [{ name: '.x' }, /small letters/],
     [{ name: undefined }, /small letters/],
     [{ api: undefined }, /"api": 1/], [{ api: 2 }, /newer version/], [{ api: 0 }, /older version/],
+    [{ permissions: ['media', 'camera'] }, /newer version/], [{ permissions: 'media' }, /must be a list/],
     [{ hooks: { export: {} } }, /fileExtension/],
     [{ label: 'two\nlines' }, /short/], [{ label: 'x'.repeat(41) }, /short/], [{ version: 1 }, /short/],
     [{ label: 'reversed \u202e' }, /short/],

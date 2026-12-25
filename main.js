@@ -8,7 +8,7 @@ const { answer } = require('./ipc')
 const { findExtensions } = require('./extensions')
 const install = require('./install')
 const media = require('./media')
-const { closeSandboxes, forgetSession, runExport } = require('./sandbox')
+const { closeSandboxes, forgetSession, runExport, stop } = require('./sandbox')
 
 app.whenReady().then(() => {
   let db
@@ -19,10 +19,11 @@ app.whenReady().then(() => {
     app.quit()
     return
   }
-  serveApp(async (id) => {
+  const openMedia = async (id) => {
     const file = db.getMedia(id)
     return file && media.openLocal(file.path)
-  })
+  }
+  serveApp(openMedia)
 
   // What the page gets to know about a linked file: not its path.
   const describe = async (file) => ({
@@ -89,13 +90,14 @@ app.whenReady().then(() => {
   // Returns what was installed, or null if the user said no.
   answer('extensions:install', async (url) => {
     const preview = await install.preview(String(url))
-    const { id, label, version } = preview.manifest
+    const { id, label, version, permissions } = preview.manifest
     await install.checkName(preview, (await found).extensions, userExtensions)
     // Asked from here, not by the page.
     const { response } = await dialog.showMessageBox(win, {
       message: `Install "${label}" ${version ?? ''}?`,
       detail: `From github.com/${preview.repo}\n\nWhen you export with it, it gets the names, dates and ` +
-        'file names of all your items. It can\'t read your files or use the network.',
+        `file names of all your items${permissions.includes('media') ? ', and can read all your linked audio and video' : ''}. ` +
+        'It can\'t read other files or use the network.',
       buttons: ['Install', 'Cancel'],
       defaultId: 1,
       cancelId: 1,
@@ -115,6 +117,8 @@ app.whenReady().then(() => {
     findAgain()
   })
 
+  answer('extensions:stop', (id) => stop(id))
+
   // Returns the name of the saved file, or null if the user cancelled.
   answer('extensions:export', async (id) => {
     const extension = (await found).extensions.get(id)
@@ -123,9 +127,14 @@ app.whenReady().then(() => {
     // File names, not paths: folder names can say more than the user wants to share.
     const files = Map.groupBy(db.listMedia(), (file) => file.item)
     const items = db.listItems().map(({ id, name, created }) => ({
-      id, name, created, files: (files.get(id) ?? []).map((file) => path.basename(file.path)),
+      id,
+      name,
+      created,
+      files: (files.get(id) ?? []).map((file) => path.basename(file.path)),
+      media: (files.get(id) ?? []).map((file) => (
+        { id: file.id, name: path.basename(file.path), kind: media.kindOf(file.path) })),
     }))
-    const text = await runExport(extension, items)
+    const text = await runExport(extension, items, { openMedia })
 
     const { fileExtension } = extension.hooks.export
     const { filePath } = await dialog.showSaveDialog(win, {

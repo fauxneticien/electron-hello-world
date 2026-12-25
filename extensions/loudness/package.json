@@ -1,0 +1,12 @@
+{
+  "name": "loudness",
+  "version": "1.0.0",
+  "label": "Loudness",
+  "api": 1,
+  "type": "module",
+  "main": "index.js",
+  "permissions": ["media"],
+  "hooks": {
+    "export": { "fileExtension": "csv" }
+  }
+}

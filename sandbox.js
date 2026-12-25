@@ -9,10 +9,11 @@ const { app, BrowserWindow, net, session } = require('electron')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
+const { respond } = require('./range')
 require('./schemes')
 
 const ORIGIN = 'extension://this'
-const TIME_LIMIT = 30_000
+const TIME_LIMIT = 30_000 // without asking the app for anything
 
 const HEADERS = {
   'Content-Security-Policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; " +
@@ -29,9 +30,10 @@ const inWindow = (job) => new Promise((resolve) => {
   const code = `onmessage = async ({ data: { main, name, data } }) => {
     onmessage = null
     try {
+      const { app } = await import('${location.origin}/.app/api.js')
       const extension = await import(main)
       if (typeof extension[name] !== 'function') throw new Error('It has no ' + name + ' function.')
-      postMessage({ value: await extension[name](data) })
+      postMessage({ value: await extension[name](data, app) })
     } catch (err) {
       postMessage({ error: String(err?.message ?? err) })
     }
@@ -41,34 +43,60 @@ const inWindow = (job) => new Promise((resolve) => {
   worker.postMessage(job)
 })
 
-const notFound = () => new Response('Not found', { status: 404, headers: HEADERS })
+const refuse = (status) => new Response(null, { status, headers: HEADERS })
 
-async function serve (request, root) {
+// The app's own part of the address, which is how extensions ask it for things.
+const APP_FILES = {
+  'api.js': path.join(__dirname, 'extension-api.mjs'),
+  'mediabunny.js': path.join(__dirname, 'node_modules/mediabunny/dist/bundles/mediabunny.min.mjs'),
+}
+
+async function serveApp (request, name, { extension, openMedia }) {
+  if (Object.hasOwn(APP_FILES, name)) {
+    return new Response(await fs.readFile(APP_FILES[name]), { headers: { ...HEADERS, 'Content-Type': 'text/javascript' } })
+  }
+  // The same answer the page gets for /media/<id>: the bytes, never the path.
+  const media = /^media\/([\w-]+)$/.exec(name)
+  if (!media) return refuse(404)
+  if (!extension.permissions?.includes('media')) return refuse(403)
+  const source = await openMedia?.(media[1])
+  if (!source) return refuse(404)
+  const response = respond(request, source)
+  for (const [header, value] of Object.entries(HEADERS)) response.headers.set(header, value)
+  return response
+}
+
+async function serve (request, root, state) {
   const { pathname } = new URL(request.url)
   if (pathname === '/') {
     return new Response('<!DOCTYPE html>', { headers: { ...HEADERS, 'Content-Type': 'text/html' } })
   }
   try {
+    if (pathname.startsWith('/.app/')) {
+      state.touch?.()
+      return await serveApp(request, pathname.slice('/.app/'.length), state)
+    }
     // The real path, because a link inside the folder could point out of it.
     const file = await fs.realpath(path.join(root, decodeURIComponent(pathname)))
-    if (!file.startsWith(root + path.sep)) return notFound()
+    if (!file.startsWith(root + path.sep)) return refuse(404)
     const { body, headers } = await net.fetch(pathToFileURL(file).href)
     return new Response(body, { headers: { ...HEADERS, 'Content-Type': headers.get('content-type') } })
   } catch {
-    return notFound()
+    return refuse(404)
   }
 }
 
-// One session per extension, kept in memory: nothing it stores outlives the app.
+// By name: one session per extension, kept in memory, so nothing it stores
+// outlives the app. And what serve() needs to know about the latest run.
 const sessions = new Map()
 
-async function sessionFor ({ id, dir }) {
-  if (sessions.has(id)) return sessions.get(id)
+async function sessionFor (extension) {
+  const { id, dir } = extension
   const root = await fs.realpath(dir)
+  if (sessions.has(id)) return sessions.get(id)
+  const state = { extension }
   const ses = session.fromPartition(`extension:${id}`)
-  if (!ses.protocol.isProtocolHandled('extension')) {
-    ses.protocol.handle('extension', (request) => serve(request, root))
-  }
+  ses.protocol.handle('extension', (request) => serve(request, root, state))
   // A second barrier behind the content security policy.
   ses.webRequest.onBeforeRequest(({ url }, callback) => {
     callback({ cancel: !url.startsWith(`${ORIGIN}/`) && !url.startsWith(`blob:${ORIGIN}/`) })
@@ -76,47 +104,58 @@ async function sessionFor ({ id, dir }) {
   // Electron allows everything unless told otherwise.
   ses.setPermissionRequestHandler((contents, permission, callback) => callback(false))
   ses.setPermissionCheckHandler(() => false)
-  sessions.set(id, ses)
-  return ses
+  state.ses = ses
+  sessions.set(id, state)
+  return state
 }
 
 // For when an extension is removed or replaced: another with the same name
 // must not get its folder or what it stored.
 exports.forgetSession = async (id) => {
-  const ses = sessions.get(id)
-  if (!ses) return
+  if (!sessions.has(id)) return
+  const { ses } = sessions.get(id)
   sessions.delete(id)
   ses.protocol.unhandle('extension')
   await ses.clearStorageData()
 }
 
-const open = new Set()
+const open = new Map() // window: name of the extension
 
 // Hidden windows would otherwise keep the app from quitting.
-exports.closeSandboxes = () => open.forEach((win) => win.destroy())
+exports.closeSandboxes = () => { for (const win of open.keys()) win.destroy() }
 app.on('before-quit', exports.closeSandboxes)
 
+exports.stop = (id) => {
+  for (const [win, name] of open) if (name === id) win.destroy()
+}
+
 // Calls a function the extension exports, with plain data, and returns what it returns.
-async function call (extension, name, data, timeLimit) {
+async function call (extension, name, data, { timeLimit, openMedia }) {
+  const state = await sessionFor(extension)
+  state.openMedia = openMedia
   const win = new BrowserWindow({
     show: false,
     webPreferences: {
-      session: await sessionFor(extension),
+      session: state.ses,
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
       backgroundThrottling: false, // hidden windows are slowed down otherwise
     },
   })
-  open.add(win)
+  open.set(win, extension.id)
   const contents = win.webContents
   contents.on('console-message', ({ message }) => console.log(`[${extension.id}] ${message}`))
 
   let timer
+  const touch = () => timer.refresh()
   const stopped = new Promise((resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(`It didn't finish within ${timeLimit / 1000} seconds.`)), timeLimit)
+    const tooLong = () => reject(new Error(`It did nothing for ${timeLimit / 1000} seconds.`))
+    timer = setTimeout(tooLong, timeLimit)
+    // Asking the app for something shows it's not stuck.
+    state.touch = touch
     contents.once('render-process-gone', () => reject(new Error('It crashed.')))
-    win.once('closed', () => reject(new Error('It was closed.')))
+    win.once('closed', () => reject(new Error('It was stopped.')))
   })
 
   const run = async () => {
@@ -132,16 +171,17 @@ async function call (extension, name, data, timeLimit) {
     return await Promise.race([running, stopped])
   } finally {
     clearTimeout(timer)
+    if (state.touch === touch) state.touch = null
     open.delete(win)
     if (!win.isDestroyed()) win.destroy()
   }
 }
 
 // Asks an extension to turn items into the text of a file.
-exports.runExport = async (extension, items, { timeLimit = TIME_LIMIT } = {}) => {
+exports.runExport = async (extension, items, { timeLimit = TIME_LIMIT, openMedia } = {}) => {
   let reply
   try {
-    reply = await call(extension, 'exportItems', items, timeLimit)
+    reply = await call(extension, 'exportItems', items, { timeLimit, openMedia })
   } catch (err) {
     reply = { error: err.message }
   }
