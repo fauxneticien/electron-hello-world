@@ -7,25 +7,28 @@ The smallest Electron app that can update itself from GitHub Releases (macOS, Ap
 | File | What it does |
 |---|---|
 | `main.js` | Main process. Opens the window and asks `electron-updater` to check GitHub. When an update has downloaded, it tells the page. |
-| `preload.js` | The bridge. The page can't use Node or Electron APIs, so this exposes only what the page needs: `updater.onDownloaded()` and `updater.install()`, `items.list()` and `items.add()`, `media.choose()` and `media.drop()`, `extensions.list()`, `install()`, `remove()`, `exportItems()` and `stop()`, and the Electron and Chromium `versions`. |
+| `preload.js` | The bridge. The page can't use Node or Electron APIs, so this exposes only what the page needs: `updater.onDownloaded()` and `updater.install()`, `items.list()` and `items.add()`, `media.choose()` and `media.drop()`, `extensions.list()`, `install()`, `remove()`, `run()`, `exportItems()` and `stop()`, `recordings.unfinished()`, `keep()` and `remove()`, and the Electron and Chromium `versions`. |
 | `app-protocol.js` | Serves the files in `page/` as `app://hello/…`, so the page can't read other files on the computer the way a `file://` page can. |
 | `database.js` | The SQLite database, using the `node:sqlite` module built into Electron. Saved as `hello.db` in the app's data folder (`~/Library/Application Support/electron-hello-world`). |
 | `media.js`, `range.js` | Linked audio and video. The page asks for `/media/<id>`, and `app-protocol.js` finds the file and sends the part the player wants, which is what makes seeking work. Files are linked where they are, never copied or changed. |
 | `extensions.js`, `extensions/`, `page/extensions.js` | Finds extensions, checks their `package.json`, and shows a button for each. See [Writing an extension](#writing-an-extension). |
 | `install.js` | Installs an extension from a GitHub release, and removes it. |
 | `sandbox.js` | Runs an extension in a hidden window of its own, without access to Node, files or the network. |
-| `extension-api.mjs` | What extensions can ask the app for: `app.readAudio()`. Uses [Mediabunny](https://mediabunny.dev) to decode audio, inside the sandbox. |
+| `recorder.js`, `recorder-preload.js`, `page/recorder.*`, `page/collector.js` | The window that records from the microphone. Only this window may use it. |
+| `recordings.js`, `page/recordings.js` | Where recordings are saved (`recordings/` in the app's data folder), and getting back those that a crash or quitting interrupted. |
+| `extension-api.mjs` | What extensions can ask the app for: `app.readAudio()` and `app.recordAudio()`. Uses [Mediabunny](https://mediabunny.dev) to decode audio, inside the sandbox. |
 | `schemes.js` | Registers the app's own kinds of address, `app://` and `extension://`. |
 | `ipc.js`, `page/unwrap.js` | The two ends of a call from the page: replies travel as `{ value }` or `{ error }`, so errors keep their message and code. |
 | `page/items.js` | Lists the items in the database, with a player for each linked file, and adds new ones. |
 | `page/index.html`, `page/update.js` | The page. A heading and a hidden button that appears when an update is ready. |
 | `page/checks.js` | Fills a table with what the page is allowed to do: storage, workers, shared memory. `module.js` and `worker.js` are only there to be loaded by it. |
 | `package.json` | Dependencies, the app's `version`, and the `build` section that tells `electron-builder` how to package and where to publish. |
+| `build/entitlements.mac.plist` | What the signed app may do on macOS, such as use the microphone. |
 | `.github/workflows/release.yml` | Builds, signs, and publishes a release whenever you push a `v*` tag. |
 
 ## Writing an extension
 
-An extension is a folder with a `package.json` and some JavaScript. So far it can do one thing: turn the list of items, and their audio, into a text file. [`extensions/csv-export`](extensions/csv-export) is an example.
+An extension is a folder with a `package.json` and some JavaScript. It can turn the list of items, and their audio, into a text file, or get a button that runs it, for example to make recordings. [`extensions/csv-export`](extensions/csv-export) is an example.
 
 ```json
 {
@@ -67,11 +70,28 @@ export async function exportItems (items, app) {
 
 Times are in seconds. It works for every format the app can play, reads only the part you ask for, and gives at most 10 minutes at a time. It fails if the file is missing or has no sound, so catch errors for each file. [`extensions/loudness`](extensions/loudness) is an example.
 
+### Recording
+
+An extension can't use the microphone, but it can ask for a recording. The app opens its recorder, and the person records, listens back, and keeps or cancels it. A kept recording becomes a new item.
+
+Add `"permissions": ["record"]` and `"hooks": { "action": {} }` to `package.json`. The app then shows a button with the extension's label, which calls `run`:
+
+```js
+export async function run (items, app) {
+  const id = await app.recordAudio({ prompt: 'ŋá' }) // null if they cancelled
+  if (!id) return 'Nothing recorded'
+  const { duration } = await app.readAudio(id) // allowed without "media"
+  return `Recorded ${duration.toFixed(1)} seconds` // shown to the person
+}
+```
+
+The time limit doesn't count while the recorder is open. [`extensions/word-list`](extensions/word-list) is an example.
+
 ### What extensions can't do
 
 Extensions are isolated. The code runs in a [web worker](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API), so it can use JavaScript, WebAssembly and WebGPU, but:
 
-- **no Node, files or network.** It gets the items, and audio if it has permission, and returns text.
+- **no Node, files, network or microphone.** It gets the items, and audio if it has permission, and returns text.
 - **no npm packages by name.** It can only import its own files, so bundle anything else into them.
 - **30 seconds without asking the app for anything,** and it's stopped. People can also press Stop.
 
@@ -99,7 +119,7 @@ Step 5 is the only step that needs a certificate. Apple doesn't take part in it,
 
 ```sh
 npm install
-npm test             # all tests; the sandbox ones start Electron for a few seconds
+npm test             # all tests; opens a few windows, and uses a tone instead of the microphone
 npm start            # dev mode: the updater skips itself ("application is not packed")
 npm run dist -- --publish never   # builds dist/Hello-<version>-arm64.dmg and .zip without uploading
 ```

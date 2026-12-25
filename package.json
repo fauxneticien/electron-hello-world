@@ -26,6 +26,11 @@
       "!node_modules/mediabunny/dist/bundles/!(mediabunny.min.mjs)"
     ],
     "mac": {
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "To make recordings, when you press Record."
+      },
       "target": [
         "dmg",
         "zip"

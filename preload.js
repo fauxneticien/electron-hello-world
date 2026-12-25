@@ -19,11 +19,18 @@ contextBridge.exposeInMainWorld('media', {
     files.map((file) => webUtils.getPathForFile(file)).filter(Boolean)),
 })
 
+contextBridge.exposeInMainWorld('recordings', {
+  unfinished: () => ipcRenderer.invoke('recordings:unfinished'),
+  keep: (id) => ipcRenderer.invoke('recordings:keep', id),
+  remove: (id) => ipcRenderer.invoke('recordings:remove', id),
+})
+
 contextBridge.exposeInMainWorld('extensions', {
   list: () => ipcRenderer.invoke('extensions:list'),
   install: (url) => ipcRenderer.invoke('extensions:install', url),
   remove: (id) => ipcRenderer.invoke('extensions:remove', id),
   stop: (id) => ipcRenderer.invoke('extensions:stop', id),
+  run: (id) => ipcRenderer.invoke('extensions:run', id),
   exportItems: (id) => ipcRenderer.invoke('extensions:export', id),
 })
 

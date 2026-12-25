@@ -13,7 +13,7 @@ const TEXT = /^[^\p{C}]{1,40}$/u // shown to the user: one short line
 const matches = (pattern, value) => typeof value === 'string' && pattern.test(value)
 
 // What an extension can ask for, beyond the list of items.
-const PERMISSIONS = ['media']
+const PERMISSIONS = ['media', 'record']
 
 // Takes the contents of a package.json and returns what the app needs from it.
 exports.checkManifest = ({ name, version, label = name, api, main, permissions = [], hooks = {} }) => {

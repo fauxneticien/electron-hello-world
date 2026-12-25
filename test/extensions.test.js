@@ -36,7 +36,7 @@ test('finds extensions in both folders and skips broken ones', async (t) => {
   fs.writeFileSync(path.join(user, '.DS_Store'), '')
 
   const { extensions, problems } = await findExtensions([BUILT_IN, user, path.join(user, 'nope')])
-  assert.deepEqual([...extensions.keys()], ['csv-export', 'loudness', 'good', 'linked'])
+  assert.deepEqual([...extensions.keys()], ['csv-export', 'loudness', 'word-list', 'good', 'linked'])
   assert.equal(extensions.get('csv-export').dir, path.join(BUILT_IN, 'csv-export'))
   assert.deepEqual(problems.map((p) => p.folder), ['bad-type', 'broken-json', 'copy', 'empty', 'no-main'])
 })

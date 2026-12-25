@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Record</title>
+<link rel="stylesheet" href="recorder.css">
+
+<p id="who"></p>
+<p id="prompt"></p>
+<p>
+  <button id="record" disabled>Record</button>
+  <button id="stop" hidden>Stop</button>
+  <span id="time" role="timer"></span>
+</p>
+<meter id="level" min="-60" max="0" low="-40" high="-3" optimum="-20" value="-60" aria-label="Level"></meter>
+<p id="status" role="status"></p>
+<p id="warnings" role="alert"></p>
+<audio id="listen" controls hidden></audio>
+<p>
+  <button id="keep" disabled>Keep</button>
+  <button id="cancel">Cancel</button>
+</p>
+
+<script src="unwrap.js"></script>
+<script type="module" src="recorder.js"></script>
+</html>

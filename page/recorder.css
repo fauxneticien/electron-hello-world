@@ -1,0 +1,5 @@
+body { font-family: system-ui; margin: 1.5rem; }
+#prompt { font-size: 2rem; margin: 1rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#prompt:empty { display: none; }
+#level, #listen { width: 100%; }
+#warnings { color: #b00020; }

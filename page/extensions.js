@@ -10,15 +10,15 @@ function makeButton (text, action) {
   return element
 }
 
-function exporter ({ id, label }) {
-  const start = makeButton(`Export as ${label}…`, () => attempt(async () => {
+// A button that runs an extension, with one to stop it next to it meanwhile.
+function runner (id, text, action) {
+  const start = makeButton(text, () => attempt(async () => {
     saved.textContent = ''
     const stop = makeButton('Stop', () => window.extensions.stop(id))
     start.disabled = true
     start.after(' ', stop)
     try {
-      const file = await unwrap(window.extensions.exportItems(id))
-      if (file) saved.textContent = `Saved ${file}`
+      saved.textContent = await action()
     } finally {
       start.disabled = false
       stop.remove()
@@ -26,6 +26,20 @@ function exporter ({ id, label }) {
   }))
   return start
 }
+
+const exporter = ({ id, label }) => runner(id, `Export as ${label}…`, async () => {
+  const file = await unwrap(window.extensions.exportItems(id))
+  return file ? `Saved ${file}` : ''
+})
+
+const actor = ({ id, label }) => runner(id, label, async () => {
+  try {
+    return await unwrap(window.extensions.run(id))
+  } finally { // it may have added recordings, also if it failed
+    await showItems()
+    await showUnfinished()
+  }
+})
 
 function installedItem ({ id, label, version, repo }) {
   const li = document.createElement('li')
@@ -38,8 +52,9 @@ function installedItem ({ id, label, version, repo }) {
 }
 
 async function showExtensions () {
-  const { exporters, installed, problems } = await unwrap(window.extensions.list())
+  const { actions, exporters, installed, problems } = await unwrap(window.extensions.list())
   document.getElementById('exporters').replaceChildren(...exporters.flatMap((one) => [exporter(one), ' ']))
+  document.getElementById('actions').replaceChildren(...actions.flatMap((one) => [actor(one), ' ']))
   document.getElementById('installed').replaceChildren(...installed.map(installedItem))
   document.getElementById('problems').textContent = problems
     .map(({ folder, message }) => `Extension "${folder}" was skipped: ${message}`).join(' · ')

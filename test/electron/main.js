@@ -13,7 +13,9 @@ const data = fs.mkdtempSync(path.join(os.tmpdir(), 'electron-tests-'))
 app.setPath('userData', data)
 
 // Before the app is ready: they register its kinds of address.
-const suites = [require('./sandbox'), require('./install')]
+// All, or those named after the folder: electron test/electron recorder
+const named = process.argv.slice(2).filter((name) => ['sandbox', 'install', 'recorder'].includes(name))
+const suites = (named.length ? named : ['sandbox', 'install', 'recorder']).map((name) => require(`./${name}`))
 
 app.whenReady().then(async () => {
   let failed = 0

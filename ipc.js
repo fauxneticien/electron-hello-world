@@ -3,8 +3,9 @@
 // to its message, and without its code.
 const { ipcMain } = require('electron')
 
-exports.answer = (channel, fn) => {
-  ipcMain.handle(channel, async (event, ...args) => {
+// `ipc` can be that of one window, so that only its page can call.
+exports.answer = (channel, fn, ipc = ipcMain) => {
+  ipc.handle(channel, async (event, ...args) => {
     try {
       return { value: await fn(...args) }
     } catch (err) {

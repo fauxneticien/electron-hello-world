@@ -51,14 +51,38 @@ const APP_FILES = {
   'mediabunny.js': path.join(__dirname, 'node_modules/mediabunny/dist/bundles/mediabunny.min.mjs'),
 }
 
-async function serveApp (request, name, { extension, openMedia }) {
+// Asks the user for a recording. The time limit doesn't count meanwhile.
+async function serveRecord (request, state) {
+  const { prompt } = await request.json()
+  const text = String(prompt ?? '').replace(/[^\P{C}\n]/gu, '').slice(0, 200)
+  let answer
+  state.waiting++
+  try {
+    const id = await state.record({ prompt: text, signal: state.signal })
+    if (id) state.recorded.add(id)
+    answer = { id }
+  } catch (err) {
+    answer = { error: err.message }
+  } finally {
+    state.waiting--
+    state.touch?.()
+  }
+  return Response.json(answer, { headers: HEADERS })
+}
+
+async function serveApp (request, name, state) {
+  const { extension, openMedia, recorded } = state
   if (Object.hasOwn(APP_FILES, name)) {
     return new Response(await fs.readFile(APP_FILES[name]), { headers: { ...HEADERS, 'Content-Type': 'text/javascript' } })
+  }
+  if (name === 'record' && request.method === 'POST') {
+    return extension.permissions?.includes('record') && state.record ? serveRecord(request, state) : refuse(403)
   }
   // The same answer the page gets for /media/<id>: the bytes, never the path.
   const media = /^media\/([\w-]+)$/.exec(name)
   if (!media) return refuse(404)
-  if (!extension.permissions?.includes('media')) return refuse(403)
+  // It may always read what it just had recorded.
+  if (!extension.permissions?.includes('media') && !recorded.has(media[1])) return refuse(403)
   const source = await openMedia?.(media[1])
   if (!source) return refuse(404)
   const response = respond(request, source)
@@ -130,9 +154,11 @@ exports.stop = (id) => {
 }
 
 // Calls a function the extension exports, with plain data, and returns what it returns.
-async function call (extension, name, data, { timeLimit, openMedia }) {
+async function call (extension, name, data, { timeLimit = TIME_LIMIT, openMedia, record }) {
   const state = await sessionFor(extension)
-  state.openMedia = openMedia
+  if ([...open.values()].includes(extension.id)) throw new Error('It is already running.')
+  const ended = new AbortController()
+  Object.assign(state, { openMedia, record, recorded: new Set(), waiting: 0, signal: ended.signal })
   const win = new BrowserWindow({
     show: false,
     webPreferences: {
@@ -150,7 +176,10 @@ async function call (extension, name, data, { timeLimit, openMedia }) {
   let timer
   const touch = () => timer.refresh()
   const stopped = new Promise((resolve, reject) => {
-    const tooLong = () => reject(new Error(`It did nothing for ${timeLimit / 1000} seconds.`))
+    const tooLong = () => {
+      if (state.waiting) return touch() // for the user
+      reject(new Error(`It did nothing for ${timeLimit / 1000} seconds.`))
+    }
     timer = setTimeout(tooLong, timeLimit)
     // Asking the app for something shows it's not stuck.
     state.touch = touch
@@ -171,21 +200,31 @@ async function call (extension, name, data, { timeLimit, openMedia }) {
     return await Promise.race([running, stopped])
   } finally {
     clearTimeout(timer)
+    ended.abort() // closes the recorder, if it's open
     if (state.touch === touch) state.touch = null
     open.delete(win)
     if (!win.isDestroyed()) win.destroy()
   }
 }
 
-// Asks an extension to turn items into the text of a file.
-exports.runExport = async (extension, items, { timeLimit = TIME_LIMIT, openMedia } = {}) => {
+async function run (extension, name, items, options) {
   let reply
   try {
-    reply = await call(extension, 'exportItems', items, { timeLimit, openMedia })
+    reply = await call(extension, name, items, options)
   } catch (err) {
     reply = { error: err.message }
   }
   if (typeof reply?.value === 'string') return reply.value
-  const reason = typeof reply?.error === 'string' ? reply.error.slice(0, 500) : 'exportItems must return text.'
+  const reason = typeof reply?.error === 'string' ? reply.error.slice(0, 500) : `${name} must return text.`
   throw new Error(`The extension "${extension.label}" failed: ${reason}`)
 }
+
+// Options for both: `openMedia(id)` gives something to read a file from,
+// `record({ prompt, signal })` asks the user for a recording and gives its ID.
+
+// Asks an extension to turn items into the text of a file.
+exports.runExport = (extension, items, options = {}) => run(extension, 'exportItems', items, options)
+
+// Lets an extension do its thing. Returns a short text for the user.
+exports.runAction = async (extension, items, options = {}) => (
+  (await run(extension, 'run', items, options)).slice(0, 500))

@@ -44,7 +44,12 @@ form.onsubmit = (event) => {
   })
 }
 
-attempt(async () => (await unwrap(window.items.list())).forEach(show))
+async function showItems () {
+  const items = await unwrap(window.items.list())
+  list.replaceChildren()
+  items.forEach(show)
+}
+attempt(showItems)
 
 // Shows what was added, and says what wasn't.
 const link = (reply) => attempt(async () => {

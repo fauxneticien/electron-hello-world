@@ -8,6 +8,8 @@ require('./schemes')
 
 const ROOT = path.join(__dirname, 'page')
 const HOST = 'hello'
+// The one file from elsewhere: the recorder page makes WAV files with it.
+const MEDIABUNNY = path.join(__dirname, 'node_modules/mediabunny/dist/bundles/mediabunny.min.mjs')
 
 const HEADERS = {
   // Scripts, styles and requests: only from app://hello. WASM may compile.
@@ -50,6 +52,7 @@ async function handle (request, openMedia) {
   let file
   try {
     file = path.join(ROOT, decodeURIComponent(url.pathname))
+    if (url.pathname === '/mediabunny.js') return withHeaders(await net.fetch(pathToFileURL(MEDIABUNNY).href))
   } catch {
     return notFound() // malformed %-escape
   }

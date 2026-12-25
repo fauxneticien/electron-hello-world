@@ -47,4 +47,14 @@ async function readAudio (id, { start = 0, end = Infinity } = {}) {
   return { sampleRate, duration, channels }
 }
 
-export const app = Object.freeze({ readAudio })
+// Opens the app's recorder and waits until the user is done. Gives the ID of
+// the recording, which readAudio takes, or null if they cancelled.
+async function recordAudio ({ prompt = '' } = {}) {
+  const response = await fetch(new URL('/.app/record', import.meta.url), { method: 'POST', body: JSON.stringify({ prompt }) })
+  if (response.status === 403) throw new Error('To record, package.json needs "permissions": ["record"].')
+  const { id, error } = await response.json()
+  if (error) throw new Error(error)
+  return id
+}
+
+export const app = Object.freeze({ readAudio, recordAudio })
