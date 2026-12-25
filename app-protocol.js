@@ -4,6 +4,7 @@ const { net, protocol } = require('electron')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { respond } = require('./range')
+require('./schemes')
 
 const ROOT = path.join(__dirname, 'page')
 const HOST = 'hello'
@@ -19,11 +20,6 @@ const HEADERS = {
   // Trust the type we send; don't guess that a file is really a script or page.
   'X-Content-Type-Options': 'nosniff',
 }
-
-// Must run before the app is ready.
-protocol.registerSchemesAsPrivileged([
-  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
-])
 
 const notFound = () => new Response('Not found', { status: 404 })
 

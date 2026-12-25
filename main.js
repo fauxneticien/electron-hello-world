@@ -5,8 +5,9 @@ const path = require('node:path')
 const { APP_URL, serveApp } = require('./app-protocol')
 const { openDatabase } = require('./database')
 const { answer } = require('./ipc')
-const { findExtensions, runExport } = require('./extensions')
+const { findExtensions } = require('./extensions')
 const media = require('./media')
+const { closeSandboxes, runExport } = require('./sandbox')
 
 app.whenReady().then(() => {
   let db
@@ -104,6 +105,7 @@ app.whenReady().then(() => {
     webPreferences: { preload: path.join(__dirname, 'preload.js') },
   })
   win.loadURL(APP_URL)
+  win.on('closed', closeSandboxes)
 
   autoUpdater.on('update-downloaded', () => win.webContents.send('update-downloaded'))
   autoUpdater.checkForUpdates()

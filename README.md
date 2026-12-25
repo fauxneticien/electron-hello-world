@@ -11,7 +11,9 @@ The smallest Electron app that can update itself from GitHub Releases (macOS, Ap
 | `app-protocol.js` | Serves the files in `page/` as `app://hello/…`, so the page can't read other files on the computer the way a `file://` page can. |
 | `database.js` | The SQLite database, using the `node:sqlite` module built into Electron. Saved as `hello.db` in the app's data folder (`~/Library/Application Support/electron-hello-world`). |
 | `media.js`, `range.js` | Linked audio and video. The page asks for `/media/<id>`, and `app-protocol.js` finds the file and sends the part the player wants, which is what makes seeking work. Files are linked where they are, never copied or changed. |
-| `extensions.js`, `extensions/`, `page/extensions.js` | Finds extensions, shows a button for each, and runs them. See [Writing an extension](#writing-an-extension). |
+| `extensions.js`, `extensions/`, `page/extensions.js` | Finds extensions and shows a button for each. See [Writing an extension](#writing-an-extension). |
+| `sandbox.js` | Runs an extension in a hidden window of its own, without access to Node, files or the network. |
+| `schemes.js` | Registers the app's own kinds of address, `app://` and `extension://`. |
 | `ipc.js`, `page/unwrap.js` | The two ends of a call from the page: replies travel as `{ value }` or `{ error }`, so errors keep their message and code. |
 | `page/items.js` | Lists the items in the database, with a player for each linked file, and adds new ones. |
 | `page/index.html`, `page/update.js` | The page. A heading and a hidden button that appears when an update is ready. |
@@ -43,7 +45,13 @@ export async function exportItems (items) {
 
 Put the folder, or a link to it, in `~/Library/Application Support/electron-hello-world/extensions` and restart the app. An "Export as Names…" button appears. The app asks where to save the text and writes the file.
 
-> **Only use extensions you trust.** They aren't isolated yet, so they can do anything the app can: read your files, use the network, or freeze the app.
+Extensions are isolated. The code runs in a [web worker](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API), so it can use JavaScript, WebAssembly and WebGPU, but:
+
+- **no Node, files or network.** It gets the items and returns text.
+- **no npm packages by name.** It can only import its own files, so bundle anything else into them.
+- **30 seconds** to finish, then it's stopped.
+
+What it writes with `console.log` appears in the terminal the app was started from. After changing `package.json`, restart the app. Changes to the code are picked up on the next export.
 
 ## How an update reaches the app
 
@@ -67,7 +75,7 @@ Step 5 is the only step that needs a certificate. Apple doesn't take part in it,
 
 ```sh
 npm install
-npm test             # database, byte range and extension tests
+npm test             # all tests; the sandbox ones start Electron for a few seconds
 npm start            # dev mode: the updater skips itself ("application is not packed")
 npm run dist -- --publish never   # builds dist/Hello-<version>-arm64.dmg and .zip without uploading
 ```
