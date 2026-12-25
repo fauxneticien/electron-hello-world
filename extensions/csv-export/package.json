@@ -1,0 +1,10 @@
+{
+  "name": "csv-export",
+  "version": "1.0.0",
+  "label": "CSV",
+  "type": "module",
+  "main": "index.js",
+  "hooks": {
+    "export": { "fileExtension": "csv" }
+  }
+}

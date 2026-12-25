@@ -1,9 +1,11 @@
 const { app, BrowserWindow, dialog, ipcMain } = require('electron')
 const { autoUpdater } = require('electron-updater')
+const fs = require('node:fs')
 const path = require('node:path')
 const { APP_URL, serveApp } = require('./app-protocol')
 const { openDatabase } = require('./database')
 const { answer } = require('./ipc')
+const { findExtensions, runExport } = require('./extensions')
 const media = require('./media')
 
 app.whenReady().then(() => {
@@ -61,6 +63,41 @@ app.whenReady().then(() => {
       filters: [{ name: 'Audio and video', extensions: media.EXTENSIONS }],
     })
     return linkFiles(filePaths)
+  })
+
+  // Installed extensions live outside the app, which every update replaces.
+  const userExtensions = path.join(app.getPath('userData'), 'extensions')
+  fs.mkdirSync(userExtensions, { recursive: true })
+  const found = findExtensions([path.join(__dirname, 'extensions'), userExtensions])
+
+  answer('extensions:list', async () => {
+    const { extensions, problems } = await found
+    const exporters = [...extensions.values()]
+      .filter(({ hooks }) => hooks.export)
+      .map(({ id, label }) => ({ id, label }))
+    return { exporters, problems }
+  })
+
+  // Returns the name of the saved file, or null if the user cancelled.
+  answer('extensions:export', async (id) => {
+    const extension = (await found).extensions.get(id)
+    if (!extension?.hooks.export) throw new Error('There is no such export.')
+
+    // File names, not paths: folder names can say more than the user wants to share.
+    const files = Map.groupBy(db.listMedia(), (file) => file.item)
+    const items = db.listItems().map(({ id, name, created }) => ({
+      id, name, created, files: (files.get(id) ?? []).map((file) => path.basename(file.path)),
+    }))
+    const text = await runExport(extension, items)
+
+    const { fileExtension } = extension.hooks.export
+    const { filePath } = await dialog.showSaveDialog(win, {
+      defaultPath: `items.${fileExtension}`,
+      filters: [{ name: extension.label, extensions: [fileExtension] }],
+    })
+    if (!filePath) return null
+    await fs.promises.writeFile(filePath, text)
+    return path.basename(filePath)
   })
 
   const win = new BrowserWindow({
