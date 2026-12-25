@@ -6,9 +6,19 @@
 <h1>Hello world</h1>
 <button id="update" hidden>Update available — restart to install</button>
 
+<h2>Items</h2>
+<ul id="items"></ul>
+<form id="add">
+  <input name="name" aria-label="New item" placeholder="New item" required>
+  <button>Add</button>
+</form>
+<p id="error" role="alert"></p>
+
 <h2>What this page can do</h2>
 <table id="checks"></table>
 
 <script src="update.js"></script>
+<script src="unwrap.js"></script>
+<script src="items.js"></script>
 <script src="checks.js"></script>
 </html>
