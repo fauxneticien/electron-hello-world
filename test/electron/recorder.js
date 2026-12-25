@@ -45,7 +45,7 @@ async function open (options = {}, level = 0.5) {
   if (!serving) serveApp(async (id) => openLocal(serving.fileOf(id)))
   serving = recordings
   const result = options.started ?? record({
-    recordings, label: 'Test', prompt: 'ŋá', ask: async () => {}, save: (id) => `saved ${id}`, ...options,
+    recordings, label: 'Test', prompt: 'ŋá', show: false, ask: async () => {}, save: (id) => `saved ${id}`, ...options,
   })
   result.catch(() => {})
   const win = await until(recorderWindow, 'the window')
@@ -140,8 +140,8 @@ module.exports = {
   },
 
   async 'closing without a recording, a refused microphone, and one at a time' () {
-    const { result, click, run, text } = await open({ ask: async () => { throw new Error('not allowed') } })
-    await assert.rejects(record({ recordings: serving, ask: async () => {} }), /Another recording is open/)
+    const { result, click, run, text } = await open({ show: false, ask: async () => { throw new Error('not allowed') } })
+    await assert.rejects(record({ recordings: serving, show: false, ask: async () => {} }), /Another recording is open/)
     await click('record')
     await until(async () => await text('status') === 'not allowed', 'the message')
     assert.equal(await run('document.body.dataset.state'), 'ready')
@@ -154,7 +154,7 @@ module.exports = {
     const recordings = openRecordings(path.join(dir, 'quick'))
     for (const end of ['close', 'destroy']) {
       for (const delay of [0, 5, 20, 50, 100]) {
-        const result = record({ recordings, label: 'Test', prompt: '', ask: async () => {} })
+        const result = record({ recordings, label: 'Test', prompt: '', show: false, ask: async () => {} })
         await new Promise((resolve) => setTimeout(resolve, delay))
         BrowserWindow.getAllWindows().forEach((win) => win[end]())
         assert.equal(await result, null, `${end} after ${delay} ms`)
@@ -240,7 +240,7 @@ module.exports = {
       timeLimit: 1000,
       openMedia: (id) => openLocal(recordings.fileOf(id)),
       record: ({ prompt, signal }) => record({
-        recordings, label: 'Asks', prompt, signal, ask: async () => {}, save: (id) => id,
+        recordings, label: 'Asks', prompt, signal, show: false, ask: async () => {}, save: (id) => id,
       }),
     }
     const started = runAction(extension, [], services)

@@ -124,5 +124,5 @@ test('a database from F2 keeps its items and gains media', (t) => {
   assert.equal(db.listItems()[0].name, 'old item')
   db.addMediaItem('new', { path: '/x.wav', size: 1, modified: 1 })
   db.close()
-  assert.equal(version(file), 2)
+  assert.equal(version(file), 3)
 })

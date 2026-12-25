@@ -9,6 +9,14 @@ process.on('uncaughtException', fail)
 process.on('unhandledRejection', fail)
 app.on('window-all-closed', () => {})
 
+// Stay in the background: no Dock icon, no focus, and no window may show.
+if (process.platform === 'darwin') app.setActivationPolicy('accessory')
+app.on('browser-window-created', (event, win) => {
+  const shown = () => fail(new Error('A test showed a window. Use show: false.'))
+  win.on('show', shown)
+  if (win.isVisible()) shown()
+})
+
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'electron-tests-'))
 app.setPath('userData', data)
 

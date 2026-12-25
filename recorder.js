@@ -8,6 +8,8 @@ let current // the open recorder's window: there's one at a time
 let quitting = false
 app.on('before-quit', () => { quitting = true })
 
+exports.isOpen = () => Boolean(current)
+
 // Electron allows pages everything unless told otherwise. Only the recorder
 // gets the microphone, nothing gets the camera, and videos may fill the screen.
 const isRecorder = (contents) => Boolean(contents && current && contents === current.webContents)
@@ -37,12 +39,13 @@ async function askMicrophone () {
 // Opens the recorder. Gives what `save(id)` returns, or null if the user
 // closed it without keeping anything. `signal` closes it from outside, which
 // leaves what was recorded in the list of unfinished recordings.
-exports.record = async ({ recordings, label, prompt, save, signal, parent, ask = askMicrophone }) => {
+exports.record = async ({ recordings, label, prompt, save, signal, parent, ask = askMicrophone, show = true }) => {
   if (current) throw new Error('Another recording is open.')
   signal?.throwIfAborted()
 
   const win = new BrowserWindow({
     parent,
+    show, // tests don't
     width: 520,
     height: 420,
     title: 'Record',

@@ -1,7 +1,11 @@
-// The app's SQLite database. Runs in the main process, where every call
+// A project's SQLite database. Runs in the main process, where every call
 // blocks all windows until it's done: fine while queries are quick.
 const { DatabaseSync } = require('node:sqlite')
 const { randomUUID } = require('node:crypto')
+const fs = require('node:fs')
+
+// Marks a file as ours, so another program's database isn't changed by mistake.
+const APPLICATION_ID = 1212501068 // "HELL", as in hello
 
 // Each entry upgrades the database by one version. Only ever add to the end:
 // existing databases have already run the earlier ones.
@@ -21,9 +25,41 @@ const MIGRATIONS = [
      modified REAL NOT NULL     -- in milliseconds
    ) STRICT;
    CREATE INDEX media_files_item ON media_files (item)`,
+
+  // A project of its own: one row, with an ID (a random UUID) that stays when
+  // the file is moved or renamed. From here on, media_files.path can also be
+  // relative to the project's folder.
+  `PRAGMA application_id = ${APPLICATION_ID};
+   CREATE TABLE project (
+     only_one INTEGER NOT NULL PRIMARY KEY CHECK (only_one = 1),
+     id       TEXT NOT NULL,
+     created  TEXT NOT NULL
+   ) STRICT;
+   INSERT INTO project VALUES (1,
+     lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' ||
+       substr('89ab', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
+     strftime('%Y-%m-%dT%H:%M:%fZ'))`,
 ]
 
 const fail = (code, message) => Object.assign(new Error(message), { code })
+
+// Our own databases from before projects have tables, but no mark yet.
+function checkOurs (db) {
+  const { application_id: mark } = db.prepare('PRAGMA application_id').get()
+  if (mark === APPLICATION_ID) return
+  const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map(({ name }) => name)
+  if (mark !== 0 || (tables.length && !tables.includes('items'))) {
+    throw fail('ENOTPROJECT', 'This file belongs to another program.')
+  }
+}
+
+// Before an upgrade, a copy as it was goes next to the file.
+function backUp (db, file) {
+  const { user_version: version } = db.prepare('PRAGMA user_version').get()
+  if (version === 0 || version >= MIGRATIONS.length) return
+  const copy = `${file}.version-${version}.backup`
+  if (!fs.existsSync(copy)) db.prepare('VACUUM INTO ?').run(copy)
+}
 
 function migrate (db, migrations) {
   const { user_version: version } = db.prepare('PRAGMA user_version').get()
@@ -64,6 +100,8 @@ exports.openDatabase = (file) => {
   // Not longer, because the window is frozen while waiting.
   const db = new DatabaseSync(file, { timeout: 1000 })
   try {
+    checkOurs(db)
+    backUp(db, file)
     migrate(db, MIGRATIONS)
   } catch (err) {
     db.close()
@@ -78,6 +116,7 @@ exports.openDatabase = (file) => {
   const insertMedia = db.prepare('INSERT INTO media_files (id, item, path, size, modified) VALUES (?, ?, ?, ?, ?)')
 
   const api = {
+    projectId: db.prepare('SELECT id FROM project').get().id,
     listItems: () => list.all(),
     listMedia: () => listMedia.all(),
     getMedia: (id) => getMedia.get(id),

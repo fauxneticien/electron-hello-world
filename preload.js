@@ -19,6 +19,14 @@ contextBridge.exposeInMainWorld('media', {
     files.map((file) => webUtils.getPathForFile(file)).filter(Boolean)),
 })
 
+contextBridge.exposeInMainWorld('project', {
+  state: () => ipcRenderer.invoke('project:state'),
+  create: () => ipcRenderer.invoke('project:new'),
+  choose: () => ipcRenderer.invoke('project:choose'),
+  openRecent: (file) => ipcRenderer.invoke('project:recent', file),
+  forget: (file) => ipcRenderer.invoke('project:forget', file),
+})
+
 contextBridge.exposeInMainWorld('recordings', {
   unfinished: () => ipcRenderer.invoke('recordings:unfinished'),
   keep: (id) => ipcRenderer.invoke('recordings:keep', id),

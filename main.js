@@ -3,32 +3,78 @@ const { autoUpdater } = require('electron-updater')
 const fs = require('node:fs')
 const path = require('node:path')
 const { APP_URL, serveApp } = require('./app-protocol')
-const { openDatabase } = require('./database')
 const { answer } = require('./ipc')
 const { findExtensions } = require('./extensions')
 const install = require('./install')
 const media = require('./media')
-const { limitPermissions, record } = require('./recorder')
-const { openRecordings } = require('./recordings')
+const { createProject, isProject, nameOf, openProject } = require('./project')
+const recorder = require('./recorder')
 const { closeSandboxes, forgetSession, runAction, runExport, stop } = require('./sandbox')
+const { openState } = require('./state')
 
-app.whenReady().then(() => {
-  let db
-  try {
-    db = openDatabase(path.join(app.getPath('userData'), 'hello.db'))
-  } catch (err) {
-    dialog.showErrorBox('The database could not be opened', err.message)
+// The project a command line asks for, if any.
+const projectIn = (args, folder) => {
+  const file = args.find((arg) => !arg.startsWith('-') && isProject(arg))
+  return file && path.resolve(folder, file)
+}
+
+// Finder says which file was double-clicked, on a fresh start before the app
+// is ready. `openFile` is replaced by the real thing once it is.
+let asked = projectIn(process.argv.slice(1), process.cwd())
+let openFile = (file) => { asked = file }
+app.on('open-file', (event, file) => {
+  event.preventDefault()
+  openFile(file)
+})
+
+// Two copies of the app would get in each other's way, so a second one hands
+// its file to the first and quits.
+if (app.requestSingleInstanceLock()) {
+  app.whenReady().then(start).catch((err) => {
+    dialog.showErrorBox('Hello could not start', err.message)
     app.quit()
-    return
+  })
+} else {
+  app.quit()
+}
+
+async function start () {
+  const state = openState(app.getPath('userData'))
+
+  // From before there were projects. It's opened where it is.
+  const EARLIER = path.join(fs.realpathSync(app.getPath('userData')), 'hello.db')
+  if (state.isNew && fs.existsSync(EARLIER)) state.opened(EARLIER)
+  const labelOf = (file) => file === EARLIER ? 'Earlier items' : nameOf(file)
+
+  let current // the open project
+  let problem // why there's none, if it should have been opened at the start
+  const project = () => {
+    if (!current) throw new Error('Open a project first, or make a new one.')
+    return current
   }
+
+  // Opens the new one first, so if that fails the old one stays.
+  const switchTo = async (file) => {
+    if (recorder.isOpen()) throw new Error('Finish or cancel the recording first.')
+    const next = await openProject(file)
+    closeSandboxes()
+    current?.close()
+    current = next
+    problem = undefined
+    state.opened(next.file)
+    app.addRecentDocument(next.file)
+  }
+  const first = asked ?? state.recent()[0]
+  asked = undefined
+  if (first) await switchTo(first).catch((err) => { problem = `${labelOf(first)}: ${err.message}` })
+
   const openMedia = async (id) => {
-    const file = db.getMedia(id)
+    const file = current?.getMedia(id)
     return file && media.openLocal(file.path)
   }
-  const recordings = openRecordings(path.join(app.getPath('userData'), 'recordings'))
   // The pages can also play recordings that aren't kept yet. Extensions can't.
-  serveApp(async (id) => await openMedia(id) ?? media.openLocal(recordings.fileOf(id)))
-  limitPermissions(session.defaultSession)
+  serveApp(async (id) => await openMedia(id) ?? media.openLocal(project().recordings.fileOf(id)))
+  recorder.limitPermissions(session.defaultSession)
 
   // What the page gets to know about a linked file: not its path.
   const describe = async (file) => ({
@@ -38,27 +84,29 @@ app.whenReady().then(() => {
   })
 
   answer('items:list', async () => {
-    const files = Map.groupBy(db.listMedia(), (file) => file.item)
-    return Promise.all(db.listItems().map(async (item) => ({
+    if (!current) return []
+    const files = Map.groupBy(current.listMedia(), (file) => file.item)
+    return Promise.all(current.listItems().map(async (item) => ({
       ...item,
       media: await Promise.all((files.get(item.id) ?? []).map(describe)),
     })))
   })
-  answer('items:add', (name) => ({ ...db.addItem(name), media: [] }))
+  answer('items:add', (name) => ({ ...project().addItem(name), media: [] }))
 
   // One new item per file. A file that can't be linked doesn't stop the others.
   const linkFiles = async (paths) => {
+    const into = project()
     const added = []
     const skipped = []
     for (const file of paths) {
       const { name, base } = path.parse(file)
       try {
-        const saved = db.addMediaItem(name, await media.inspect(file))
+        const saved = await into.link(name, file)
         added.push({ ...saved.item, media: [await describe(saved.media)] })
       } catch (err) {
         // Messages from the system contain the path, so they stay in here.
         console.error('Could not link:', err)
-        skipped.push({ name: base, reason: err.code === 'ETYPE' ? err.message : "The file can't be read." })
+        skipped.push({ name: base, reason: ['ETYPE', 'EMOVED', 'EREADONLY'].includes(err.code) ? err.message : "The file can't be read." })
       }
     }
     return { added, skipped }
@@ -73,19 +121,9 @@ app.whenReady().then(() => {
     return linkFiles(filePaths)
   })
 
-  // Makes a recording an item like any other. Gives the ID of its media file.
-  const keepRecording = async (id, name) => {
-    const file = await recordings.keep(id, name)
-    try {
-      return db.addMediaItem(name.trim() || path.parse(file).name, await media.inspect(file)).media.id
-    } catch (err) {
-      await recordings.putBack(id, file)
-      throw err
-    }
-  }
-  answer('recordings:unfinished', () => recordings.listUnfinished())
-  answer('recordings:keep', async (id) => { await keepRecording(id, '') })
-  answer('recordings:remove', (id) => recordings.remove(id))
+  answer('recordings:unfinished', () => current?.recordings.listUnfinished() ?? [])
+  answer('recordings:keep', async (id) => { await project().keepRecording(id, '') })
+  answer('recordings:remove', (id) => project().recordings.remove(id))
 
   // Installed extensions live outside the app, which every update replaces.
   const userExtensions = path.join(app.getPath('userData'), 'extensions')
@@ -143,10 +181,10 @@ app.whenReady().then(() => {
   answer('extensions:stop', (id) => stop(id))
 
   // What extensions get to know about the items.
-  const itemsForExtension = () => {
+  const itemsForExtension = ({ listItems, listMedia }) => {
     // File names, not paths: folder names can say more than the user wants to share.
-    const files = Map.groupBy(db.listMedia(), (file) => file.item)
-    return db.listItems().map(({ id, name, created }) => ({
+    const files = Map.groupBy(listMedia(), (file) => file.item)
+    return listItems().map(({ id, name, created }) => ({
       id,
       name,
       created,
@@ -157,25 +195,28 @@ app.whenReady().then(() => {
   }
 
   // What extensions can ask for while they run.
-  const services = ({ label }) => ({
+  const services = ({ label }, into) => ({
     openMedia,
-    record: ({ prompt, signal }) => record({
-      recordings, label, prompt, signal, parent: win, save: (id) => keepRecording(id, prompt),
-    }),
+    record: async ({ prompt, signal }) => {
+      await into.checkInPlace()
+      return recorder.record({
+        recordings: into.recordings, label, prompt, signal, parent: win, save: (id) => into.keepRecording(id, prompt),
+      })
+    },
   })
 
   // Returns what the extension says about how it went.
   answer('extensions:run', async (id) => {
     const extension = (await found).extensions.get(id)
     if (!extension?.hooks.action) throw new Error('There is no such action.')
-    return runAction(extension, itemsForExtension(), services(extension))
+    return runAction(extension, itemsForExtension(project()), services(extension, project()))
   })
 
   // Returns the name of the saved file, or null if the user cancelled.
   answer('extensions:export', async (id) => {
     const extension = (await found).extensions.get(id)
     if (!extension?.hooks.export) throw new Error('There is no such export.')
-    const text = await runExport(extension, itemsForExtension(), services(extension))
+    const text = await runExport(extension, itemsForExtension(project()), services(extension, project()))
 
     const { fileExtension } = extension.hooks.export
     const { filePath } = await dialog.showSaveDialog(win, {
@@ -190,12 +231,71 @@ app.whenReady().then(() => {
   const win = new BrowserWindow({
     webPreferences: { preload: path.join(__dirname, 'preload.js') },
   })
-  win.loadURL(APP_URL)
+  // The page starts afresh with each project.
+  const show = () => {
+    win.setRepresentedFilename(current?.file ?? '')
+    win.loadURL(APP_URL)
+  }
+  show()
+
+  answer('project:state', () => ({
+    open: current && { name: labelOf(current.file), folder: path.dirname(current.file) },
+    problem,
+    recent: state.recent().filter((file) => file !== current?.file).map((file) => (
+      { file, name: labelOf(file), folder: path.dirname(file), missing: !fs.existsSync(file) })),
+  }))
+  answer('project:new', async () => {
+    const { filePath } = await dialog.showSaveDialog(win, {
+      title: 'New project',
+      message: 'This makes a folder for the project.',
+      buttonLabel: 'Create',
+      nameFieldLabel: 'Project name:',
+    })
+    if (!filePath) return
+    if (recorder.isOpen()) throw new Error('Finish or cancel the recording first.')
+    await switchTo(await createProject(filePath))
+    show()
+  })
+  answer('project:choose', async () => {
+    const { filePaths: [file] } = await dialog.showOpenDialog(win, {
+      properties: ['openFile'],
+      filters: [{ name: 'Projects', extensions: ['hello'] }],
+    })
+    if (!file) return
+    await switchTo(file)
+    show()
+  })
+  // Only from the list, so the page can't open whatever it likes.
+  answer('project:recent', async (file) => {
+    if (!state.recent().includes(file)) throw new Error('That is not a recent project.')
+    await switchTo(file)
+    show()
+  })
+  answer('project:forget', (file) => state.forget(file))
+
+  // From Finder, or from a second copy of the app.
+  openFile = async (file) => {
+    if (win.isDestroyed()) return
+    if (win.isMinimized()) win.restore()
+    win.focus()
+    try {
+      await switchTo(file)
+      show()
+    } catch (err) {
+      dialog.showMessageBox(win, { type: 'warning', message: `"${labelOf(file)}" can't be opened`, detail: err.message })
+    }
+  }
+  if (asked) openFile(asked) // arrived while starting
+  app.on('second-instance', (event, args, folder) => {
+    const file = projectIn(args.slice(1), folder)
+    if (file) openFile(file)
+    else if (!win.isDestroyed()) win.focus()
+  })
   win.on('closed', closeSandboxes)
 
   autoUpdater.on('update-downloaded', () => win.webContents.send('update-downloaded'))
   autoUpdater.checkForUpdates()
-})
+}
 
 // Pages can't open windows of their own.
 app.on('web-contents-created', (event, contents) => {

@@ -7,15 +7,17 @@ The smallest Electron app that can update itself from GitHub Releases (macOS, Ap
 | File | What it does |
 |---|---|
 | `main.js` | Main process. Opens the window and asks `electron-updater` to check GitHub. When an update has downloaded, it tells the page. |
-| `preload.js` | The bridge. The page can't use Node or Electron APIs, so this exposes only what the page needs: `updater.onDownloaded()` and `updater.install()`, `items.list()` and `items.add()`, `media.choose()` and `media.drop()`, `extensions.list()`, `install()`, `remove()`, `run()`, `exportItems()` and `stop()`, `recordings.unfinished()`, `keep()` and `remove()`, and the Electron and Chromium `versions`. |
+| `preload.js` | The bridge. The page can't use Node or Electron APIs, so this exposes only what the page needs: `updater.onDownloaded()` and `updater.install()`, `project.state()`, `create()`, `choose()`, `openRecent()` and `forget()`, `items.list()` and `items.add()`, `media.choose()` and `media.drop()`, `extensions.list()`, `install()`, `remove()`, `run()`, `exportItems()` and `stop()`, `recordings.unfinished()`, `keep()` and `remove()`, and the Electron and Chromium `versions`. |
 | `app-protocol.js` | Serves the files in `page/` as `app://hello/…`, so the page can't read other files on the computer the way a `file://` page can. |
-| `database.js` | The SQLite database, using the `node:sqlite` module built into Electron. Saved as `hello.db` in the app's data folder (`~/Library/Application Support/electron-hello-world`). |
+| `project.js`, `page/project.js` | A project: a folder with `<name>.hello` and `recordings/`. Creates and opens them. See [Projects](#projects). |
+| `database.js` | A project's SQLite database, using the `node:sqlite` module built into Electron. Upgrades older ones, after making a copy. |
+| `state.js` | The list of recent projects, in `state.json` in the app's data folder (`~/Library/Application Support/electron-hello-world`). |
 | `media.js`, `range.js` | Linked audio and video. The page asks for `/media/<id>`, and `app-protocol.js` finds the file and sends the part the player wants, which is what makes seeking work. Files are linked where they are, never copied or changed. |
 | `extensions.js`, `extensions/`, `page/extensions.js` | Finds extensions, checks their `package.json`, and shows a button for each. See [Writing an extension](#writing-an-extension). |
 | `install.js` | Installs an extension from a GitHub release, and removes it. |
 | `sandbox.js` | Runs an extension in a hidden window of its own, without access to Node, files or the network. |
 | `recorder.js`, `recorder-preload.js`, `page/recorder.*`, `page/collector.js` | The window that records from the microphone. Only this window may use it. |
-| `recordings.js`, `page/recordings.js` | Where recordings are saved (`recordings/` in the app's data folder), and getting back those that a crash or quitting interrupted. |
+| `recordings.js`, `page/recordings.js` | Where recordings are saved (`recordings/` in the project's folder), and getting back those that a crash or quitting interrupted. |
 | `extension-api.mjs` | What extensions can ask the app for: `app.readAudio()` and `app.recordAudio()`. Uses [Mediabunny](https://mediabunny.dev) to decode audio, inside the sandbox. |
 | `schemes.js` | Registers the app's own kinds of address, `app://` and `extension://`. |
 | `ipc.js`, `page/unwrap.js` | The two ends of a call from the page: replies travel as `{ value }` or `{ error }`, so errors keep their message and code. |
@@ -25,6 +27,22 @@ The smallest Electron app that can update itself from GitHub Releases (macOS, Ap
 | `package.json` | Dependencies, the app's `version`, and the `build` section that tells `electron-builder` how to package and where to publish. |
 | `build/entitlements.mac.plist` | What the signed app may do on macOS, such as use the microphone. |
 | `.github/workflows/release.yml` | Builds, signs, and publishes a release whenever you push a `v*` tag. |
+
+## Projects
+
+```
+Gumatj/
+  Gumatj.hello      the database: double-click to open
+  recordings/       made in the app, as ordinary WAV files
+```
+
+**Move or back up the whole folder,** not just the `.hello` file, or the recordings stay behind. Close the project first. Files you add are linked where they are: those inside the folder move along with it, others are found only on the same computer.
+
+Don't keep an open project in iCloud, Dropbox or on a network drive. They can copy the database halfway through a change, and that copy may be damaged.
+
+One project is open at a time, and starting the app again hands over to the copy that's already running. Items from versions before projects are listed as "Earlier items", and stay in the app's data folder.
+
+Before a newer version of the app upgrades a project, it puts a copy of the database next to it, such as `Gumatj.hello.version-2.backup`.
 
 ## Writing an extension
 
@@ -119,7 +137,7 @@ Step 5 is the only step that needs a certificate. Apple doesn't take part in it,
 
 ```sh
 npm install
-npm test             # all tests; opens a few windows, and uses a tone instead of the microphone
+npm test             # all tests; in the background, with a tone instead of the microphone
 npm start            # dev mode: the updater skips itself ("application is not packed")
 npm run dist -- --publish never   # builds dist/Hello-<version>-arm64.dmg and .zip without uploading
 ```

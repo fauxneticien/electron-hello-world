@@ -25,6 +25,13 @@
       "!node_modules/mediabunny/{src,dist/modules,dist/*.d.ts}",
       "!node_modules/mediabunny/dist/bundles/!(mediabunny.min.mjs)"
     ],
+    "fileAssociations": [
+      {
+        "ext": "hello",
+        "name": "Hello Project",
+        "role": "Editor"
+      }
+    ],
     "mac": {
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",

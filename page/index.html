@@ -6,6 +6,16 @@
 <h1>Hello world</h1>
 <button id="update" hidden>Update available — restart to install</button>
 
+<h2 id="project">Projects</h2>
+<p id="folder"></p>
+<p><button id="new-project">New project…</button> <button id="open-project">Open…</button></p>
+<div id="recent" hidden>
+  <p>Recent:</p>
+  <ul></ul>
+</div>
+<p id="error" role="alert"></p>
+
+<div id="contents" hidden>
 <h2>Items</h2>
 <p><button id="choose">Add files…</button> or drop audio and video files anywhere in this window.</p>
 <ul id="items"></ul>
@@ -13,7 +23,6 @@
   <input name="name" aria-label="New item" placeholder="New item" required>
   <button>Add</button>
 </form>
-<p id="error" role="alert"></p>
 <p id="actions"></p>
 <p id="exporters"></p>
 <p id="saved" role="status"></p>
@@ -23,6 +32,7 @@
   <p>The app closed before these were kept.</p>
   <ul></ul>
 </section>
+</div>
 
 <h2>Extensions</h2>
 <ul id="installed"></ul>
@@ -41,5 +51,6 @@
 <script src="items.js"></script>
 <script src="extensions.js"></script>
 <script src="recordings.js"></script>
+<script src="project.js"></script>
 <script src="checks.js"></script>
 </html>
