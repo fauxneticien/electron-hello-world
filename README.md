@@ -7,8 +7,10 @@ The smallest Electron app that can update itself from GitHub Releases (macOS, Ap
 | File | What it does |
 |---|---|
 | `main.js` | Main process. Opens the window and asks `electron-updater` to check GitHub. When an update has downloaded, it tells the page. |
-| `preload.js` | The bridge. The page can't use Node or Electron APIs, so this exposes exactly two functions: `updater.onDownloaded()` and `updater.install()`. |
-| `index.html` | The page. A heading and a hidden button that appears when an update is ready. |
+| `preload.js` | The bridge. The page can't use Node or Electron APIs, so this exposes two functions, `updater.onDownloaded()` and `updater.install()`, and the Electron and Chromium `versions`. |
+| `app-protocol.js` | Serves the files in `page/` as `app://hello/…`, so the page can't read other files on the computer the way a `file://` page can. |
+| `page/index.html`, `page/update.js` | The page. A heading and a hidden button that appears when an update is ready. |
+| `page/checks.js` | Fills a table with what the page is allowed to do: storage, workers, shared memory. `module.js` and `worker.js` are only there to be loaded by it. |
 | `package.json` | Dependencies, the app's `version`, and the `build` section that tells `electron-builder` how to package and where to publish. |
 | `.github/workflows/release.yml` | Builds, signs, and publishes a release whenever you push a `v*` tag. |
 
@@ -158,7 +160,7 @@ To see the updater's logs, start the app from a terminal:
 
 ## Part 4: Second release ("Hello world") and the update
 
-Change `<h1>Hello</h1>` to `<h1>Hello world</h1>` in `index.html`. That's the only source change. The updater code and config stay the same, so the new version can in turn find the next one. Then:
+Change `<h1>Hello</h1>` to `<h1>Hello world</h1>` in `page/index.html`. That's the only source change. The updater code and config stay the same, so the new version can in turn find the next one. Then:
 
 ```sh
 git commit -am "Say hello world"
@@ -239,4 +241,3 @@ jobs:
 - **Windows/Linux:** add `"win": {"target": "nsis"}`, add a matrix with `windows-latest`, and use `--win`. Windows uses a separate signing certificate (or Azure Trusted Signing). Without one, updates still install but SmartScreen shows warnings.
 - **Intel Macs:** `"mac": {"target": [{"target": "zip", "arch": ["universal"]}, …]}`.
 - **Progress, errors, periodic re-checks:** listen to `download-progress` and `error`, and call `checkForUpdates()` on a timer. VS Code checks about every hour.
-- **Content-Security-Policy:** Electron prints a warning in dev mode without one. Add a `<meta http-equiv="Content-Security-Policy">` for a real app.

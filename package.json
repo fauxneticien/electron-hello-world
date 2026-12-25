@@ -16,6 +16,9 @@
   "build": {
     "appId": "com.fauxneticien.electron-hello-world",
     "productName": "Hello",
+    "files": [
+      "!tmp{,/**/*}"
+    ],
     "mac": {
       "target": [
         "dmg",
