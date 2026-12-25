@@ -11,6 +11,16 @@ const MIGRATIONS = [
      name    TEXT NOT NULL CHECK (name != ''),
      created TEXT NOT NULL
    ) STRICT`,
+
+  // Links to files; the files themselves are never copied, changed or deleted.
+  `CREATE TABLE media_files (
+     id       TEXT NOT NULL PRIMARY KEY, -- random UUID, stays when the file moves
+     item     TEXT NOT NULL REFERENCES items ON DELETE CASCADE,
+     path     TEXT NOT NULL,    -- exactly as the system gave it: only valid on this computer
+     size     INTEGER NOT NULL, -- size and modified time when it was linked
+     modified REAL NOT NULL     -- in milliseconds
+   ) STRICT;
+   CREATE INDEX media_files_item ON media_files (item)`,
 ]
 
 const fail = (code, message) => Object.assign(new Error(message), { code })
@@ -47,13 +57,14 @@ function migrate (db, migrations) {
   }
 }
 
-// `migrations` is only for tests.
-exports.openDatabase = (file, migrations = MIGRATIONS) => {
+exports.migrate = migrate
+
+exports.openDatabase = (file) => {
   // If another program is writing, wait up to a second before giving up.
   // Not longer, because the window is frozen while waiting.
   const db = new DatabaseSync(file, { timeout: 1000 })
   try {
-    migrate(db, migrations)
+    migrate(db, MIGRATIONS)
   } catch (err) {
     db.close()
     throw err
@@ -62,8 +73,28 @@ exports.openDatabase = (file, migrations = MIGRATIONS) => {
   const list = db.prepare('SELECT id, name, created FROM items ORDER BY created, rowid')
   const insert = db.prepare('INSERT INTO items (id, name, created) VALUES (?, ?, ?)')
 
-  return {
+  const listMedia = db.prepare('SELECT id, item, path, size, modified FROM media_files ORDER BY rowid')
+  const getMedia = db.prepare('SELECT id, item, path, size, modified FROM media_files WHERE id = ?')
+  const insertMedia = db.prepare('INSERT INTO media_files (id, item, path, size, modified) VALUES (?, ?, ?, ?, ?)')
+
+  const api = {
     listItems: () => list.all(),
+    listMedia: () => listMedia.all(),
+    getMedia: (id) => getMedia.get(id),
+    // A new item with one linked file: both are saved, or neither.
+    addMediaItem: (name, { path, size, modified }) => {
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        const item = api.addItem(name)
+        const media = { id: randomUUID(), item: item.id, path, size, modified }
+        insertMedia.run(media.id, media.item, path, size, modified)
+        db.exec('COMMIT')
+        return { item, media }
+      } catch (err) {
+        db.exec('ROLLBACK')
+        throw err
+      }
+    },
     addItem: (name) => {
       if (typeof name !== 'string' || !name.trim()) throw fail('EINVALID', 'An item needs a name.')
       const item = { id: randomUUID(), name: name.trim(), created: new Date().toISOString() }
@@ -72,4 +103,5 @@ exports.openDatabase = (file, migrations = MIGRATIONS) => {
     },
     close: () => db.close(),
   }
+  return api
 }

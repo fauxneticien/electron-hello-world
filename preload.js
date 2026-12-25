@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron')
+const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
 contextBridge.exposeInMainWorld('updater', {
   onDownloaded: (callback) => ipcRenderer.on('update-downloaded', callback),
@@ -9,6 +9,14 @@ contextBridge.exposeInMainWorld('updater', {
 contextBridge.exposeInMainWorld('items', {
   list: () => ipcRenderer.invoke('items:list'),
   add: (name) => ipcRenderer.invoke('items:add', name),
+})
+
+contextBridge.exposeInMainWorld('media', {
+  choose: () => ipcRenderer.invoke('media:choose'),
+  // Takes the File objects of a drop, not paths: the page can't name a file
+  // the user didn't give it. A File that isn't on disk has no path.
+  drop: (files) => ipcRenderer.invoke('media:link',
+    files.map((file) => webUtils.getPathForFile(file)).filter(Boolean)),
 })
 
 contextBridge.exposeInMainWorld('versions', {

@@ -7,11 +7,12 @@ The smallest Electron app that can update itself from GitHub Releases (macOS, Ap
 | File | What it does |
 |---|---|
 | `main.js` | Main process. Opens the window and asks `electron-updater` to check GitHub. When an update has downloaded, it tells the page. |
-| `preload.js` | The bridge. The page can't use Node or Electron APIs, so this exposes only what the page needs: `updater.onDownloaded()` and `updater.install()`, `items.list()` and `items.add()`, and the Electron and Chromium `versions`. |
+| `preload.js` | The bridge. The page can't use Node or Electron APIs, so this exposes only what the page needs: `updater.onDownloaded()` and `updater.install()`, `items.list()` and `items.add()`, `media.choose()` and `media.drop()`, and the Electron and Chromium `versions`. |
 | `app-protocol.js` | Serves the files in `page/` as `app://hello/…`, so the page can't read other files on the computer the way a `file://` page can. |
 | `database.js` | The SQLite database, using the `node:sqlite` module built into Electron. Saved as `hello.db` in the app's data folder (`~/Library/Application Support/electron-hello-world`). |
+| `media.js`, `range.js` | Linked audio and video. The page asks for `/media/<id>`, and `app-protocol.js` finds the file and sends the part the player wants, which is what makes seeking work. Files are linked where they are, never copied or changed. |
 | `ipc.js`, `page/unwrap.js` | The two ends of a call from the page: replies travel as `{ value }` or `{ error }`, so errors keep their message and code. |
-| `page/items.js` | Lists the items in the database and adds new ones. |
+| `page/items.js` | Lists the items in the database, with a player for each linked file, and adds new ones. |
 | `page/index.html`, `page/update.js` | The page. A heading and a hidden button that appears when an update is ready. |
 | `page/checks.js` | Fills a table with what the page is allowed to do: storage, workers, shared memory. `module.js` and `worker.js` are only there to be loaded by it. |
 | `package.json` | Dependencies, the app's `version`, and the `build` section that tells `electron-builder` how to package and where to publish. |
@@ -39,7 +40,7 @@ Step 5 is the only step that needs a certificate. Apple doesn't take part in it,
 
 ```sh
 npm install
-npm test             # database tests
+npm test             # database and byte range tests
 npm start            # dev mode: the updater skips itself ("application is not packed")
 npm run dist -- --publish never   # builds dist/Hello-<version>-arm64.dmg and .zip without uploading
 ```

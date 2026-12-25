@@ -4,10 +4,9 @@ const path = require('node:path')
 const { APP_URL, serveApp } = require('./app-protocol')
 const { openDatabase } = require('./database')
 const { answer } = require('./ipc')
+const media = require('./media')
 
 app.whenReady().then(() => {
-  serveApp()
-
   let db
   try {
     db = openDatabase(path.join(app.getPath('userData'), 'hello.db'))
@@ -16,8 +15,53 @@ app.whenReady().then(() => {
     app.quit()
     return
   }
-  answer('items:list', () => db.listItems())
-  answer('items:add', (name) => db.addItem(name))
+  serveApp(async (id) => {
+    const file = db.getMedia(id)
+    return file && media.openLocal(file.path)
+  })
+
+  // What the page gets to know about a linked file: not its path.
+  const describe = async (file) => ({
+    id: file.id,
+    kind: media.kindOf(file.path),
+    status: await media.statusOf(file),
+  })
+
+  answer('items:list', async () => {
+    const files = Map.groupBy(db.listMedia(), (file) => file.item)
+    return Promise.all(db.listItems().map(async (item) => ({
+      ...item,
+      media: await Promise.all((files.get(item.id) ?? []).map(describe)),
+    })))
+  })
+  answer('items:add', (name) => ({ ...db.addItem(name), media: [] }))
+
+  // One new item per file. A file that can't be linked doesn't stop the others.
+  const linkFiles = async (paths) => {
+    const added = []
+    const skipped = []
+    for (const file of paths) {
+      const { name, base } = path.parse(file)
+      try {
+        const saved = db.addMediaItem(name, await media.inspect(file))
+        added.push({ ...saved.item, media: [await describe(saved.media)] })
+      } catch (err) {
+        // Messages from the system contain the path, so they stay in here.
+        console.error('Could not link:', err)
+        skipped.push({ name: base, reason: err.code === 'ETYPE' ? err.message : "The file can't be read." })
+      }
+    }
+    return { added, skipped }
+  }
+
+  answer('media:link', linkFiles)
+  answer('media:choose', async () => {
+    const { filePaths } = await dialog.showOpenDialog(win, {
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Audio and video', extensions: media.EXTENSIONS }],
+    })
+    return linkFiles(filePaths)
+  })
 
   const win = new BrowserWindow({
     webPreferences: { preload: path.join(__dirname, 'preload.js') },
