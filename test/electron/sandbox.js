@@ -1,6 +1,6 @@
-// Runs extensions, some of them hostile, in the real sandbox. Needs Electron's
-// windows, so it can't use node --test. Everything stays on this computer.
-const { app, BrowserWindow, session } = require('electron')
+// Runs extensions, some of them hostile, in the real sandbox. Everything stays
+// on this computer.
+const { BrowserWindow, session } = require('electron')
 const assert = require('node:assert/strict')
 const dgram = require('node:dgram')
 const fs = require('node:fs')
@@ -10,13 +10,7 @@ const path = require('node:path')
 const { findExtensions } = require('../../extensions')
 const { closeSandboxes, runExport } = require('../../sandbox')
 
-const fail = (err) => { console.error(err); app.exit(1) } // not Electron's alert
-process.on('uncaughtException', fail)
-process.on('unhandledRejection', fail)
-app.on('window-all-closed', () => {})
-
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-'))
-app.setPath('userData', path.join(dir, 'data'))
 const ITEM = { id: 'a', name: 'ŋá', created: '2026-12-24T00:00:00.000Z', files: ['ŋá.wav'] }
 
 let count = 0
@@ -31,7 +25,7 @@ const make = (body, code = `export async function exportItems (items) { ${body} 
 const run = (body, options) => runExport(make(body), [ITEM], { timeLimit: 5000, ...options })
 const refused = (body) => run(`try { return 'GOT ' + (await (${body})) } catch (err) { return 'refused' }`)
 
-const tests = {
+module.exports = {
   async 'CSV: quoting, line breaks, IPA' () {
     const { extensions } = await findExtensions([path.join(__dirname, '..', '..', 'extensions')])
     const text = await runExport(extensions.get('csv-export'), [
@@ -153,19 +147,8 @@ const tests = {
       const adapter = await navigator.gpu.requestAdapter()
       return [memory.buffer instanceof SharedArrayBuffer, !!adapter, typeof AudioDecoder].join()`), 'true,true,function')
   },
-}
 
-app.whenReady().then(async () => {
-  let failed = 0
-  for (const [name, test] of Object.entries(tests)) {
-    try {
-      await test()
-      console.log(`✔ ${name}`)
-    } catch (err) {
-      failed++
-      console.log(`✖ ${name}\n`, err)
-    }
-  }
-  fs.rmSync(dir, { recursive: true, force: true })
-  app.exit(failed ? 1 : 0)
-})
+  after () {
+    fs.rmSync(dir, { recursive: true, force: true })
+  },
+}

@@ -6,8 +6,9 @@ const { APP_URL, serveApp } = require('./app-protocol')
 const { openDatabase } = require('./database')
 const { answer } = require('./ipc')
 const { findExtensions } = require('./extensions')
+const install = require('./install')
 const media = require('./media')
-const { closeSandboxes, runExport } = require('./sandbox')
+const { closeSandboxes, forgetSession, runExport } = require('./sandbox')
 
 app.whenReady().then(() => {
   let db
@@ -69,14 +70,49 @@ app.whenReady().then(() => {
   // Installed extensions live outside the app, which every update replaces.
   const userExtensions = path.join(app.getPath('userData'), 'extensions')
   fs.mkdirSync(userExtensions, { recursive: true })
-  const found = findExtensions([path.join(__dirname, 'extensions'), userExtensions])
+  let found
+  const findAgain = () => { found = findExtensions([path.join(__dirname, 'extensions'), userExtensions]) }
+  findAgain()
 
   answer('extensions:list', async () => {
     const { extensions, problems } = await found
     const exporters = [...extensions.values()]
       .filter(({ hooks }) => hooks.export)
       .map(({ id, label }) => ({ id, label }))
-    return { exporters, problems }
+    const installed = await Promise.all([...extensions.values()]
+      .filter(({ root }) => root === userExtensions)
+      .map(async ({ id, label, version, dir }) => (
+        { id, label, version, repo: (await install.readSource(dir))?.repo })))
+    return { exporters, installed, problems }
+  })
+
+  // Returns what was installed, or null if the user said no.
+  answer('extensions:install', async (url) => {
+    const preview = await install.preview(String(url))
+    const { id, label, version } = preview.manifest
+    await install.checkName(preview, (await found).extensions, userExtensions)
+    // Asked from here, not by the page.
+    const { response } = await dialog.showMessageBox(win, {
+      message: `Install "${label}" ${version ?? ''}?`,
+      detail: `From github.com/${preview.repo}\n\nWhen you export with it, it gets the names, dates and ` +
+        'file names of all your items. It can\'t read your files or use the network.',
+      buttons: ['Install', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+    })
+    if (response !== 0) return null
+    await install.install(preview, userExtensions)
+    await forgetSession(id)
+    findAgain()
+    return label
+  })
+
+  answer('extensions:remove', async (id) => {
+    const extension = (await found).extensions.get(id)
+    if (extension?.root !== userExtensions) throw new Error('Only installed extensions can be removed.')
+    await install.remove(extension)
+    await forgetSession(id)
+    findAgain()
   })
 
   // Returns the name of the saved file, or null if the user cancelled.

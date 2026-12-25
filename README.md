@@ -7,11 +7,12 @@ The smallest Electron app that can update itself from GitHub Releases (macOS, Ap
 | File | What it does |
 |---|---|
 | `main.js` | Main process. Opens the window and asks `electron-updater` to check GitHub. When an update has downloaded, it tells the page. |
-| `preload.js` | The bridge. The page can't use Node or Electron APIs, so this exposes only what the page needs: `updater.onDownloaded()` and `updater.install()`, `items.list()` and `items.add()`, `media.choose()` and `media.drop()`, `extensions.list()` and `extensions.exportItems()`, and the Electron and Chromium `versions`. |
+| `preload.js` | The bridge. The page can't use Node or Electron APIs, so this exposes only what the page needs: `updater.onDownloaded()` and `updater.install()`, `items.list()` and `items.add()`, `media.choose()` and `media.drop()`, `extensions.list()`, `install()`, `remove()` and `exportItems()`, and the Electron and Chromium `versions`. |
 | `app-protocol.js` | Serves the files in `page/` as `app://hello/…`, so the page can't read other files on the computer the way a `file://` page can. |
 | `database.js` | The SQLite database, using the `node:sqlite` module built into Electron. Saved as `hello.db` in the app's data folder (`~/Library/Application Support/electron-hello-world`). |
 | `media.js`, `range.js` | Linked audio and video. The page asks for `/media/<id>`, and `app-protocol.js` finds the file and sends the part the player wants, which is what makes seeking work. Files are linked where they are, never copied or changed. |
-| `extensions.js`, `extensions/`, `page/extensions.js` | Finds extensions and shows a button for each. See [Writing an extension](#writing-an-extension). |
+| `extensions.js`, `extensions/`, `page/extensions.js` | Finds extensions, checks their `package.json`, and shows a button for each. See [Writing an extension](#writing-an-extension). |
+| `install.js` | Installs an extension from a GitHub release, and removes it. |
 | `sandbox.js` | Runs an extension in a hidden window of its own, without access to Node, files or the network. |
 | `schemes.js` | Registers the app's own kinds of address, `app://` and `extension://`. |
 | `ipc.js`, `page/unwrap.js` | The two ends of a call from the page: replies travel as `{ value }` or `{ error }`, so errors keep their message and code. |
@@ -29,6 +30,8 @@ An extension is a folder with a `package.json` and some JavaScript. So far it ca
 {
   "name": "names-only",
   "label": "Names",
+  "version": "1.0.0",
+  "api": 1,
   "type": "module",
   "main": "index.js",
   "hooks": { "export": { "fileExtension": "txt" } }
@@ -43,7 +46,11 @@ export async function exportItems (items) {
 }
 ```
 
-Put the folder, or a link to it, in `~/Library/Application Support/electron-hello-world/extensions` and restart the app. An "Export as Names…" button appears. The app asks where to save the text and writes the file.
+`api` is the version of what extensions receive and how they're called. It goes up when a change would break them, so the app can say why an old one doesn't work.
+
+**While you're writing it,** put the folder, or a link to it, in `~/Library/Application Support/electron-hello-world/extensions` and restart the app. An "Export as Names…" button appears. The app asks where to save the text and writes the file.
+
+**To share it,** put it in a public GitHub repo, create a release, and attach `package.json` and `index.js` to it as separate files. If there are more, list them in `package.json` as `"files": ["words.js"]` and attach those too. Folders aren't supported, and the total can be up to 50 MB. Others paste the repo's link under "Extensions" in the app. Pasting it again installs the latest release.
 
 Extensions are isolated. The code runs in a [web worker](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API), so it can use JavaScript, WebAssembly and WebGPU, but:
 

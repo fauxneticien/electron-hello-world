@@ -80,6 +80,16 @@ async function sessionFor ({ id, dir }) {
   return ses
 }
 
+// For when an extension is removed or replaced: another with the same name
+// must not get its folder or what it stored.
+exports.forgetSession = async (id) => {
+  const ses = sessions.get(id)
+  if (!ses) return
+  sessions.delete(id)
+  ses.protocol.unhandle('extension')
+  await ses.clearStorageData()
+}
+
 const open = new Set()
 
 // Hidden windows would otherwise keep the app from quitting.
