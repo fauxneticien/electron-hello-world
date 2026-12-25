@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, session } = require('electron')
+const { app, BrowserWindow, dialog, session } = require('electron')
 const { autoUpdater } = require('electron-updater')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -293,15 +293,30 @@ async function start () {
   })
   win.on('closed', closeSandboxes)
 
-  autoUpdater.on('update-downloaded', () => win.webContents.send('update-downloaded'))
-  autoUpdater.checkForUpdates()
+  // A project can stay open for days, so look more than once. An update that
+  // has downloaded is also installed when the app quits.
+  let updateReady = false
+  answer('updater:ready', () => updateReady)
+  answer('updater:install', () => {
+    // Installing closes every window, whatever the recorder's question says.
+    if (recorder.isOpen()) throw new Error('Finish or cancel the recording first, then update.')
+    autoUpdater.quitAndInstall()
+  })
+  const lookForUpdate = () => {
+    if (!updateReady) autoUpdater.checkForUpdates()?.catch(() => {}) // logged by the updater, such as when offline
+  }
+  autoUpdater.on('error', () => {}) // without this, an error event would be thrown
+  autoUpdater.on('update-downloaded', () => {
+    updateReady = true
+    if (!win.isDestroyed()) win.webContents.send('update-downloaded')
+  })
+  lookForUpdate()
+  setInterval(lookForUpdate, 90 * 60 * 1000)
 }
 
 // Pages can't open windows of their own.
 app.on('web-contents-created', (event, contents) => {
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
 })
-
-ipcMain.on('install-update', () => autoUpdater.quitAndInstall())
 
 app.on('window-all-closed', () => app.quit())

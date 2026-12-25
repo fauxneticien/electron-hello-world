@@ -29,6 +29,7 @@
       {
         "ext": "hello",
         "name": "Hello Project",
+        "icon": "build/project.icns",
         "role": "Editor"
       }
     ],

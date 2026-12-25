@@ -1,6 +1,6 @@
 // The window that records. It's the app's own, because extensions can't use
 // the microphone: they ask for a recording and get it once the user keeps it.
-const { app, BrowserWindow, dialog, systemPreferences } = require('electron')
+const { app, BrowserWindow, dialog, powerSaveBlocker, systemPreferences } = require('electron')
 const path = require('node:path')
 const { answer } = require('./ipc')
 
@@ -58,9 +58,11 @@ exports.record = async ({ recordings, label, prompt, save, signal, parent, ask =
 
   let take // the recording on screen: { id, handle, done }
   let writing = false
+  let awake // keeps the computer from sleeping; the screen may still go dark
   const finish = async () => {
     if (!writing) return
     writing = false
+    powerSaveBlocker.stop(awake)
     await take.done()
   }
   const discard = async () => {
@@ -78,6 +80,7 @@ exports.record = async ({ recordings, label, prompt, save, signal, parent, ask =
     await discard()
     take = await recordings.start()
     writing = true
+    awake = powerSaveBlocker.start('prevent-app-suspension')
   }, ipc)
   answer('recorder:write', async (position, bytes) => {
     if (!writing) throw new Error('Nothing is being recorded.')

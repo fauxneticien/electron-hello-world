@@ -1,7 +1,7 @@
 // The recorder, with a generated tone in place of the microphone. These tests
 // must never ask for the real one: getUserMedia is replaced before Record is
 // pressed, and `ask` before the window opens.
-const { BrowserWindow, dialog } = require('electron')
+const { BrowserWindow, dialog, powerSaveBlocker } = require('electron')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -16,6 +16,10 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recorder-'))
 let count = 0
 let serving
 const RATE = 48000
+
+const blockers = [] // what keeps the computer awake
+const { start } = powerSaveBlocker
+powerSaveBlocker.start = (type) => { blockers.push(start.call(powerSaveBlocker, type)); return blockers.at(-1) }
 
 const until = async (check, what) => {
   for (const start = Date.now(); Date.now() - start < 8000;) {
@@ -92,8 +96,11 @@ module.exports = {
     await wait(500)
     await run('for (const end = performance.now() + 1500; performance.now() < end;);')
     await wait(500)
+    assert.match(await text('time'), /^0:0[23]$/)
+    assert.ok(powerSaveBlocker.isStarted(blockers.at(-1)), 'the computer stays awake')
     await click('stop')
     await state('review')
+    assert.ok(!powerSaveBlocker.isStarted(blockers.at(-1)))
     assert.equal(await text('warnings'), '')
     assert.deepEqual(await run('window.asked.audio'),
       { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false })
@@ -205,6 +212,7 @@ module.exports = {
         return list.length && list
       }, 'the unfinished recording')
       assert.equal(others.length, 0)
+      assert.ok(!powerSaveBlocker.isStarted(blockers.at(-1)))
       const { seconds, breaks } = inspect(recordings.fileOf(found.id))
       assert.ok(seconds > 0.7, `${end}: only ${seconds} s left`)
       assert.equal(breaks, 0)

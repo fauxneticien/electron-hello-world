@@ -2,7 +2,8 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
 contextBridge.exposeInMainWorld('updater', {
   onDownloaded: (callback) => ipcRenderer.on('update-downloaded', callback),
-  install: () => ipcRenderer.send('install-update'),
+  ready: () => ipcRenderer.invoke('updater:ready'),
+  install: () => ipcRenderer.invoke('updater:install'),
 })
 
 // These give { value } or { error }: see page/unwrap.js.

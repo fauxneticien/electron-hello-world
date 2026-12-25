@@ -106,6 +106,13 @@ async function begin (onPiece) {
 
 const seconds = (value) => `${value.toFixed(1)} s`
 
+// As on a clock: 0:05, 50:00, 1:02:03.
+function clock (value) {
+  const [h, m, s] = [value / 3600, value / 60 % 60, value % 60].map(Math.floor)
+  const two = (number) => String(number).padStart(2, '0')
+  return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`
+}
+
 // What could be wrong with a recording, in words.
 function problems ({ count, heard, missing, clipped, elapsed, sampleRate }, kept) {
   const found = []
@@ -123,7 +130,7 @@ function showPiece ({ samples, sampleRate, count, clipped }) {
   let peak = 0
   for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
   element('level').value = Math.max(-60, 20 * Math.log10(peak))
-  element('time').textContent = seconds(count / sampleRate)
+  element('time').textContent = clock(count / sampleRate)
   if (clipped) element('warnings').textContent = 'Too loud'
 }
 

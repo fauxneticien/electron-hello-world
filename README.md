@@ -7,7 +7,7 @@ The smallest Electron app that can update itself from GitHub Releases (macOS, Ap
 | File | What it does |
 |---|---|
 | `main.js` | Main process. Opens the window and asks `electron-updater` to check GitHub. When an update has downloaded, it tells the page. |
-| `preload.js` | The bridge. The page can't use Node or Electron APIs, so this exposes only what the page needs: `updater.onDownloaded()` and `updater.install()`, `project.state()`, `create()`, `choose()`, `openRecent()` and `forget()`, `items.list()` and `items.add()`, `media.choose()` and `media.drop()`, `extensions.list()`, `install()`, `remove()`, `run()`, `exportItems()` and `stop()`, `recordings.unfinished()`, `keep()` and `remove()`, and the Electron and Chromium `versions`. |
+| `preload.js` | The bridge. The page can't use Node or Electron APIs, so this exposes only what the page needs: `updater.onDownloaded()`, `ready()` and `install()`, `project.state()`, `create()`, `choose()`, `openRecent()` and `forget()`, `items.list()` and `items.add()`, `media.choose()` and `media.drop()`, `extensions.list()`, `install()`, `remove()`, `run()`, `exportItems()` and `stop()`, `recordings.unfinished()`, `keep()` and `remove()`, and the Electron and Chromium `versions`. |
 | `app-protocol.js` | Serves the files in `page/` as `app://hello/…`, so the page can't read other files on the computer the way a `file://` page can. |
 | `project.js`, `page/project.js` | A project: a folder with `<name>.hello` and `recordings/`. Creates and opens them. See [Projects](#projects). |
 | `database.js` | A project's SQLite database, using the `node:sqlite` module built into Electron. Upgrades older ones, after making a copy. |
@@ -25,6 +25,7 @@ The smallest Electron app that can update itself from GitHub Releases (macOS, Ap
 | `page/index.html`, `page/update.js` | The page. A heading and a hidden button that appears when an update is ready. |
 | `page/checks.js` | Fills a table with what the page is allowed to do: storage, workers, shared memory. `module.js` and `worker.js` are only there to be loaded by it. |
 | `package.json` | Dependencies, the app's `version`, and the `build` section that tells `electron-builder` how to package and where to publish. |
+| `build/project.icns`, `build/project.svg` | The icon of project files, and the drawing it's made from. |
 | `build/entitlements.mac.plist` | What the signed app may do on macOS, such as use the microphone. |
 | `.github/workflows/release.yml` | Builds, signs, and publishes a release whenever you push a `v*` tag. |
 
@@ -121,9 +122,9 @@ What it writes with `console.log` appears in the terminal the app was started fr
 
 1. `electron-builder` copies `build.publish` into the app as `Hello.app/Contents/Resources/app-update.yml`. That file is how the installed app knows which repo to check.
 2. When it publishes, it uploads to the release for `v<version>`: the `.dmg` (for people downloading the app), the `.zip` (what the updater downloads), `.blockmap` files (for partial downloads), and `latest-mac.yml` (the version number plus a sha512 of the zip).
-3. When the app starts, `autoUpdater.checkForUpdates()` fetches `latest-mac.yml` from the **latest non-draft release** and compares its version with `app.getVersion()`.
+3. When the app starts, and every 90 minutes after that, `autoUpdater.checkForUpdates()` fetches `latest-mac.yml` from the **latest non-draft release** and compares its version with `app.getVersion()`.
 4. If the release is newer, it downloads the zip, checks the sha512, and emits `update-downloaded`, which makes the button appear.
-5. When you click the button, `quitAndInstall()` hands the zip to **Squirrel.Mac**, the macOS update installer built into Electron. Its helper, ShipIt, checks that the new app is **signed with the same certificate** as the running app, replaces the bundle, and relaunches.
+5. When you click the button (not while the recorder is open, because installing closes it), `quitAndInstall()` hands the zip to **Squirrel.Mac**, the macOS update installer built into Electron. Its helper, ShipIt, checks that the new app is **signed with the same certificate** as the running app, replaces the bundle, and relaunches.
 
 Step 5 is the only step that needs a certificate. Apple doesn't take part in it, so a self-signed certificate is enough to test updates on your own Mac.
 
@@ -342,4 +343,4 @@ jobs:
 - **Moving to Applications automatically:** check `app.isInApplicationsFolder()` and call `app.moveToApplicationsFolder()`.
 - **Windows/Linux:** add `"win": {"target": "nsis"}`, add a matrix with `windows-latest`, and use `--win`. Windows uses a separate signing certificate (or Azure Trusted Signing). Without one, updates still install but SmartScreen shows warnings.
 - **Intel Macs:** `"mac": {"target": [{"target": "zip", "arch": ["universal"]}, …]}`.
-- **Progress, errors, periodic re-checks:** listen to `download-progress` and `error`, and call `checkForUpdates()` on a timer. VS Code checks about every hour.
+- **Progress and errors:** listen to `download-progress` and `error` to show them on the page.
